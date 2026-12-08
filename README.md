@@ -1,0 +1,46 @@
+# Commander land-count simulator
+
+How many lands does your Commander deck need? This is the code behind our video.
+It plays out tens of thousands of goldfish games of a 99-card Commander library
+and tells you how often you hit your land drops and have mana on curve.
+
+## Check your own deck
+
+You only need Python 3 (already on macOS and most Linux machines).
+
+```
+python3 landsim.py --lands 36 --rocks 6 --draw 3
+```
+
+- `--lands`  lands in the 99
+- `--rocks`  2-mana rocks that tap for 1 right away (Arcane Signet, Mind Stone, Talismans)
+- `--draw`   2-mana "draw two" spells (Night's Whisper, Sign in Blood)
+- `--no-free-mull`     turn off the free first mulligan
+- `--skip-first-draw`  skip your turn 1 draw (going first in a 1v1 game)
+- `--games`  number of games, default 20,000
+
+You get a table for turns 1 to 10: chance your mana is at least the turn number,
+chance you hit every land drop, average mana, and spells seen so far.
+
+## Rebuild the video's charts
+
+```
+pip install matplotlib
+python3 run_experiments.py
+```
+
+Writes `charts/*.png` and `data/*.csv`. Takes about 30 seconds on a laptop.
+
+## What the model assumes
+
+- Commander in the command zone, 99-card library.
+- London mulligan, first mulligan free (rule 103.5c).
+- Every player draws on turn 1 (rule 103.8c, multiplayer).
+- Keep 7 with 3 to 5 lands, or 2 lands plus a rock. Keep 6 with 2 to 6 lands. After that, keep anything with a land.
+- Goldfish: no opponents, no removal, no colors. Sol Ring, land ramp and mana creatures are not modeled yet.
+
+Found a bug or want something modeled? Open an issue.
+
+## License
+
+MIT

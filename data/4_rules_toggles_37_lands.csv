@@ -1,0 +1,5 @@
+setup,all_drops_T4_%,spells_seen_T7
+"Free mulligan, draw T1",87.7,7.77
+"No free mulligan, draw T1",83.4,7.63
+"Free mulligan, skip T1 draw",81.4,7.14
+"No free mulligan, skip T1 draw",76.0,6.99
