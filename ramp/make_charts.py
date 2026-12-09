@@ -140,15 +140,18 @@ def main():
     # 2. ...but not bigger: lead over the no-ramp deck, turn by turn ------
     base = sweep[0]
     turns = list(range(1, 11))
-    shown = [(4, SERIES[2]), (10, SERIES[0]), (20, SERIES[1])]
-    for state, k in zip("abc", (1, 2, 3)):
+    # a: 10 ramp up to turn 6, b: 10 ramp to turn 10, c: add 20 ramp.
+    states = {"a": [(10, SERIES[0], 6)], "b": [(10, SERIES[0], 10)],
+              "c": [(10, SERIES[0], 10), (20, SERIES[1], 10)]}
+    for state, lines in states.items():
         fig, ax = new_fig(left=0.1, right=0.84)
         ax.axhline(0, color=TEXT2, lw=2)
         ax.text(1.0, 0.25, "No-ramp deck", color=TEXT2, fontsize=20)
-        for n, c in shown[:k]:
-            d = [float(sweep[n][f"spent_t{t}"]) - float(base[f"spent_t{t}"]) for t in turns]
-            ax.plot(turns, d, color=c, lw=4, marker="o", ms=9)
-            ax.annotate(f"{n} ramp", (10, d[-1]), xytext=(14, 0), textcoords="offset points",
+        for n, c, last in lines:
+            ts = turns[:last]
+            d = [float(sweep[n][f"spent_t{t}"]) - float(base[f"spent_t{t}"]) for t in ts]
+            ax.plot(ts, d, color=c, lw=4, marker="o", ms=9)
+            ax.annotate(f"{n} ramp", (ts[-1], d[-1]), xytext=(14, 0), textcoords="offset points",
                         va="center", color=c, fontsize=24, weight="bold", annotation_clip=False)
         ax.set_xlim(0.7, 10.3)
         ax.set_ylim(-4.6, 2.2)
