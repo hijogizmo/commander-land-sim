@@ -113,7 +113,7 @@ def main():
     ch = read("3_choices.csv")
     keep = per_turn(row(ch, tag="keep it"))
     low = [a - b for a, b in zip(per_turn(row(ch, tag="lower the curve")), keep)]
-    t0 = "Average 3.8: swap 8 big spells for cheap ones?"
+    t0 = "Average 3.8: swap 9 big spells for cheap ones?"
     lead_chart("0_choice_a.png", t0, [(low, "", SERIES[0], 5)], (-7, 2), "Keep the big spells", label_below=True,
                marks=[(4, low[3], f"{low[3]:+.1f}")])
     lead_chart("0_choice_b.png", t0, [(low, "Swap them\n(average 3.2)", SERIES[0], 12)], (-7, 2),

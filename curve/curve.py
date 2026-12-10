@@ -148,6 +148,17 @@ def curve_for(avg, lands=36, ramp=None, draw=None):
             hi = mid
     best = min((tilt(x, nspell) for x in (lo, hi)),
                key=lambda c: abs(sum(mv * x for mv, x in c.items()) - want))
+    # Rounding can leave the average a little off: nudge single cards up or
+    # down one mana value (from the fullest slot) until it's as close as it gets.
+    while True:
+        gap = want - sum(mv * x for mv, x in best.items())
+        if abs(gap) < 0.5:
+            break
+        step = 1 if gap > 0 else -1
+        ok = [mv for mv in best if best[mv] and 1 <= mv + step <= 8]
+        mv = max(ok, key=lambda m: best[m])
+        best[mv] -= 1
+        best[mv + step] += 1
     return {mv: x for mv, x in best.items() if x}
 
 
