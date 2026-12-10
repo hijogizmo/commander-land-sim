@@ -173,7 +173,8 @@ if __name__ == "__main__":
     named = a.cards or []
     parts = named + (["random"] if len(named) < 7 - a.lands else [])
     print(f"Hand: {a.lands} lands + " + " ".join(parts)
-          + (" (rest any cost)" if a.any else " (rest 4+ mana only)" if len(parts) > len(named) else ""))
+          + ("" if len(parts) == len(named) else
+             (" (" + ("rest " if named else "") + ("any cost" if a.any else "4+ mana only") + ")")))
     print(f"Deck: {a.deck_lands} lands, {a.ramp} ramp, {a.draw} draw, average mana value "
           f"{r['deck_avg']:.2f}, {a.commander}-mana commander. {a.games:,} games each way."
           + (" Free mulligan used." if a.already_mulled else ""))
