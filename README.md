@@ -50,6 +50,16 @@ cd card-draw
 python3 draw.py deck --lands 36 --ramp 8 --draw 10
 ```
 
+## New: is your curve too high?
+
+The [`curve/`](curve/) folder has the code behind our mana curve video. Tell it your deck's average mana value
+(the number your deckbuilding site shows, not counting lands):
+
+```
+cd curve
+python3 curve.py deck --avg 3.6 --lands 37
+```
+
 ## Rebuild the video's charts
 
 ```
