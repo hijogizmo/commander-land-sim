@@ -32,6 +32,15 @@ cd two-land-hand
 python3 twoland.py hand --lands 2 --rocks 1
 ```
 
+## New: how much ramp?
+
+The [`ramp/`](ramp/) folder has the code behind our ramp video. Tell it your lands, ramp and commander's cost:
+
+```
+cd ramp
+python3 ramp.py deck --lands 36 --ramp 10 --commander 4
+```
+
 ## Rebuild the video's charts
 
 ```
@@ -47,7 +56,7 @@ Writes `charts/*.png` and `data/*.csv`. Takes about 30 seconds on a laptop.
 - London mulligan, first mulligan free (rule 103.5c).
 - Every player draws on turn 1 (rule 103.8c, multiplayer).
 - Keep 7 with 3 to 5 lands, or 2 lands plus a rock. Keep 6 with 2 to 6 lands. After that, keep anything with a land.
-- Goldfish: no opponents, no removal, no colors. Sol Ring, land ramp and mana creatures are not modeled yet.
+- Goldfish: no opponents, no removal, no colors. Sol Ring, land ramp and mana creatures are in `ramp/`.
 
 Found a bug or want something modeled? Open an issue.
 
