@@ -41,6 +41,15 @@ cd ramp
 python3 ramp.py deck --lands 36 --ramp 10 --commander 4
 ```
 
+## New: is card draw worth a slot?
+
+The [`card-draw/`](card-draw/) folder has the code behind our card draw video. Tell it your lands, ramp and draw:
+
+```
+cd card-draw
+python3 draw.py deck --lands 36 --ramp 8 --draw 10
+```
+
 ## Rebuild the video's charts
 
 ```
