@@ -122,6 +122,28 @@ def main():
     # 1. What a high curve costs ---------------------------------------------
     sw = read("1_avg_sweep.csv")
     avgs = [float(r["target"]) for r in sw]
+
+    # Setup: what the curves look like ------------------------------------------
+    def spells(a):
+        c = dict(x.split(":") for x in avg_row(sw, a)["curve"].split())
+        return [int(c.get(str(mv), 0)) for mv in range(1, 9)]
+    shown = [(3.0, SERIES[0]), (3.8, HIGHLIGHT)]
+    for state, k in zip("ab", (1, 2)):
+        fig, ax = new_fig(left=0.08, right=0.97)
+        w = 0.38
+        for i, (a, c) in enumerate(shown[:k]):
+            xs = [mv + (i - (k - 1) / 2) * w for mv in range(1, 9)]
+            ax.bar(xs, spells(a), width=w * 0.92, color=c, label=f"Average {a:.1f}")
+            for x, v in zip(xs, spells(a)):
+                ax.text(x, v + 0.2, str(v), ha="center", color=TEXT, fontsize=20, weight="bold")
+        ax.set_xticks(range(1, 9), [str(m) for m in range(1, 8)] + ["8+"])
+        ax.set_ylim(0, 13)
+        ax.grid(axis="x", visible=False)
+        ax.set_xlabel("Mana value")
+        ax.set_ylabel("Spells in the deck")
+        ax.legend(loc="upper right", fontsize=24)
+        ax.set_title("Same deck, two curves (plus 8 ramp and 10 draw)", loc="left")
+        save(fig, f"0_curves_{state}.png")
     for state in "ab":
         fig, ax = new_fig(left=0.08, right=0.97)
         for i, (a, r) in enumerate(zip(avgs, sw)):
