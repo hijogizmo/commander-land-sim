@@ -60,6 +60,16 @@ cd curve
 python3 curve.py deck --avg 3.6 --lands 37
 ```
 
+## New: three lands, nothing to cast before turn 4?
+
+The [`slow-hand/`](slow-hand/) folder has the code behind our slow hand video. Give it the cards in your hand
+and it plays the hand out both ways, kept and mulliganed:
+
+```
+cd slow-hand
+python3 slowhand.py hand --cards 4 5 6 7
+```
+
 ## Rebuild the video's charts
 
 ```
