@@ -70,6 +70,16 @@ cd slow-hand
 python3 slowhand.py hand --cards 4 5 6 7
 ```
 
+## New: one land and a Sol Ring?
+
+The [`solring/`](solring/) folder has the code behind our Sol Ring video. Give it your hand and it plays it
+out both ways, kept and mulliganed, with an optional color rule (Sol Ring makes colorless mana):
+
+```
+cd solring
+python3 solring.py hand --colors
+```
+
 ## Rebuild the video's charts
 
 ```
