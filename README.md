@@ -80,6 +80,16 @@ cd solring
 python3 solring.py hand --colors
 ```
 
+## New: how many tapped lands is too many?
+
+The [`tapped/`](tapped/) folder has the code behind our tapped lands video. Tell it how many of your lands enter
+tapped and it plays your deck both ways, with the same shuffles:
+
+```
+cd tapped
+python3 tapped.py deck --tapped 10 --compare
+```
+
 ## Bonus: can you cast a 5-drop commander on turn 3?
 
 Our "You asked, we answered" videos take a deck question from the comments and simulate it. The
