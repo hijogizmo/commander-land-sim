@@ -80,6 +80,17 @@ cd solring
 python3 solring.py hand --colors
 ```
 
+## Bonus: can you cast a 5-drop commander on turn 3?
+
+Our "You asked, we answered" videos take a deck question from the comments and simulate it. The
+[`bonus-01-turn3-commander/`](bonus-01-turn3-commander/) folder answers the first one. Tell it your ramp and it
+tells you how often your commander comes down on turn 3:
+
+```
+cd bonus-01-turn3-commander
+python3 t3cmdr.py deck --dorks 10 --rocks 3 --hunt
+```
+
 ## Rebuild the video's charts
 
 ```
