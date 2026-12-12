@@ -226,12 +226,19 @@ def mulligan(deck, rng):
 
 # ---------------------------------------------------------------- one game
 
-def play(hand, lib, commander=4, turns=TURNS, engine_early=True):
+def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
+         cmdr_pips=2):
+    """One goldfish game. colors=True (added for the Sol Ring episode) adds a
+    simple color rule: Sol Ring makes colorless mana, everything else makes
+    colored mana. Your commander needs cmdr_pips colored mana, every other
+    spell needs one (rocks and Sol Ring need none). Off by default, so the
+    earlier videos' numbers don't change."""
     hand = list(hand)
     lib = list(lib)
     st = dict(pos=0, lands=0, rocks=0, dorks_ready=0, dorks_new=0, engines=0,
               engines_new=0, cmdr=None, spent=0, other=0, wasted=0, drawn=0,
-              discards=0, missed=0, played=False, avail=0, t=0, cast=0)
+              discards=0, missed=0, played=False, avail=0, t=0, cast=0,
+              sol=0, cavail=0)
     out = {k: [] for k in ("lands", "mana", "spent", "wasted", "drawn", "gas",
                            "discards", "missed", "empty", "cast", "idle", "dead")}
 
@@ -255,14 +262,31 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True):
             st["lands"] += 1
             st["played"] = True
             st["avail"] += 1
+            st["cavail"] += 1
+
+    def pips(card):
+        if not colors or card[0] in (SOL, ROCK):
+            return 0
+        return 1
+
+    def can_pay(cost, need):
+        return st["avail"] >= cost and st["cavail"] >= need
+
+    def spend(cost, need):
+        # Colored mana pays the colored part; colorless (Sol Ring) goes first
+        # on the rest.
+        colorless = min(cost - need, st["avail"] - st["cavail"])
+        st["cavail"] -= cost - colorless
+        st["avail"] -= cost
 
     def pay(card):
         hand.remove(card)
-        st["avail"] -= card[1]
+        spend(card[1], pips(card))
 
     def try_commander():
-        if st["cmdr"] is None and st["avail"] >= commander:
-            st["avail"] -= commander
+        need = cmdr_pips if colors else 0
+        if st["cmdr"] is None and can_pay(commander, need):
+            spend(commander, need)
             st["spent"] += commander
             st["cmdr"] = st["t"]
             return True
@@ -271,15 +295,17 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True):
     def try_ramp():
         for k in RAMP:
             c = (k, COST[k])
-            if st["avail"] >= c[1] and c in hand:
+            if c in hand and can_pay(c[1], pips(c)):
                 pay(c)
                 st["other"] += c[1]
                 if k == SOL:
                     st["rocks"] += 2
+                    st["sol"] += 1
                     st["avail"] += 2
                 elif k == ROCK:
                     st["rocks"] += 1
                     st["avail"] += 1
+                    st["cavail"] += 1
                 elif k == DORK:
                     st["dorks_new"] += 1
                 else:
@@ -293,7 +319,7 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True):
 
     def try_engine():
         c = (ENGINE, COST[ENGINE])
-        if st["avail"] >= c[1] and c in hand:
+        if c in hand and can_pay(c[1], pips(c)):
             pay(c)
             st["other"] += c[1]
             st["engines_new"] += 1
@@ -301,12 +327,12 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True):
         return False
 
     def castable_spells():
-        return [c for c in hand if c[0] in (SPELL, VALUE) and c[1] <= st["avail"]]
+        return [c for c in hand if c[0] in (SPELL, VALUE) and can_pay(c[1], pips(c))]
 
     def try_draw_spell():
         # Cheapest one-shot draw that fits... unless a bigger one fits and
         # there's nothing else to do; keep it simple: the most cards that fit.
-        fits = [c for c in hand if c[0] in DRAW_SPELLS and c[1] <= st["avail"]]
+        fits = [c for c in hand if c[0] in DRAW_SPELLS and can_pay(c[1], pips(c))]
         if not fits:
             return False
         c = max(fits, key=lambda c: (CARDS[c[0]], -c[1]))
@@ -340,6 +366,7 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True):
         st["played"] = False
         draw(1 + st["engines"])
         st["avail"] = st["lands"] + st["rocks"] + st["dorks_ready"]
+        st["cavail"] = st["avail"] - 2 * st["sol"]
         land_drop()
         mana_now = st["lands"] + st["rocks"] + st["dorks_ready"]
         before = st["spent"] + st["other"]
