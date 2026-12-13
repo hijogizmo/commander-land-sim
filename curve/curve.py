@@ -51,6 +51,8 @@ import json
 import random
 
 LAND, SPELL = "land", "spell"
+TAPLAND = "tapland"   # a land that enters tapped (added for the tapped lands episode)
+LANDS = (LAND, TAPLAND)
 SOL, ROCK, DORK, GROWTH, CULT = "sol", "rock", "dork", "growth", "cultivate"
 CANTRIP, DRAW2, DRAW3, ENGINE, VALUE = "cantrip", "draw2", "draw3", "engine", "value"
 RAMP = (SOL, DORK, ROCK, GROWTH, CULT)          # cast in this order
@@ -95,10 +97,12 @@ def draw_mix(n):
     return mix(DRAW_ORDER, DRAWS, n)
 
 
-def build_deck(lands=36, ramp=None, draw=None, curve=None):
+def build_deck(lands=36, ramp=None, draw=None, curve=None, tapped=0):
     """99 cards: lands, ramp, draw, and other spells filling the rest on a
-    typical curve."""
-    deck = [(LAND, 0)] * lands
+    typical curve. tapped: how many of the lands enter the battlefield tapped."""
+    if tapped > lands:
+        raise ValueError("more tapped lands than lands")
+    deck = [(LAND, 0)] * (lands - tapped) + [(TAPLAND, 0)] * tapped
     for k, n in list((ramp or {}).items()) + list((draw or {}).items()):
         deck += [(k, COST[k])] * n
     curve = dict(curve or DEFAULT_CURVE)
@@ -163,7 +167,7 @@ def curve_for(avg, lands=36, ramp=None, draw=None):
 
 
 def avg_mv(deck):
-    nl = [c[1] for c in deck if c[0] != LAND]
+    nl = [c[1] for c in deck if c[0] not in LANDS]
     return sum(nl) / len(nl)
 
 
@@ -179,8 +183,8 @@ CHEAP_HELP = RAMP + (CANTRIP, DRAW2, VALUE)
 def keep_rule(hand, mulls, to_bottom):
     """First seven: 3-5 lands, or 2 lands plus ramp or a cheap draw card.
     Second seven (after the free mulligan): 2-5 lands. Six: 2-6. Smaller:
-    anything with a land."""
-    lands = count(hand, LAND)
+    anything with a land. Tapped lands count as lands."""
+    lands = count(hand, *LANDS)
     if mulls == 0:
         return 3 <= lands <= 5 or (lands == 2 and count(hand, *CHEAP_HELP) > 0)
     if to_bottom == 0:
@@ -193,17 +197,17 @@ def keep_rule(hand, mulls, to_bottom):
 def bottom_cards(hand, k):
     hand = list(hand)
     for _ in range(k):
-        if count(hand, LAND) > 4:
-            pick = (LAND, 0)
+        if count(hand, *LANDS) > 4:
+            pick = (TAPLAND, 0) if (TAPLAND, 0) in hand else (LAND, 0)
         else:
             spells = [c for c in hand if c[0] == SPELL]
-            others = [c for c in hand if c[0] != LAND]
+            others = [c for c in hand if c[0] not in LANDS]
             if spells:
                 pick = max(spells, key=lambda c: c[1])
             elif others:
                 pick = max(others, key=lambda c: c[1])
             else:
-                pick = (LAND, 0)
+                pick = (TAPLAND, 0) if (TAPLAND, 0) in hand else (LAND, 0)
         hand.remove(pick)
     return hand
 
@@ -227,18 +231,26 @@ def mulligan(deck, rng):
 # ---------------------------------------------------------------- one game
 
 def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
-         cmdr_pips=2):
+         cmdr_pips=2, tap_policy="smart"):
     """One goldfish game. colors=True (added for the Sol Ring episode) adds a
     simple color rule: Sol Ring makes colorless mana, everything else makes
     colored mana. Your commander needs cmdr_pips colored mana, every other
     spell needs one (rocks and Sol Ring need none). Off by default, so the
-    earlier videos' numbers don't change."""
+    earlier videos' numbers don't change.
+
+    Tapped lands (added for the tapped lands episode) only matter if the deck
+    has some (build_deck(..., tapped=N)). When you hold both kinds of land,
+    tap_policy picks which one to play:
+      smart         play out the turn both ways and play the tapped land
+                    unless the untapped one lets you spend more mana this turn
+      tapped_first  always play the tapped land first (get it out of the way)
+      untapped_first always play the untapped land first (save the tapped one)"""
     hand = list(hand)
     lib = list(lib)
     st = dict(pos=0, lands=0, rocks=0, dorks_ready=0, dorks_new=0, engines=0,
               engines_new=0, cmdr=None, spent=0, other=0, wasted=0, drawn=0,
               discards=0, missed=0, played=False, avail=0, t=0, cast=0,
-              sol=0, cavail=0)
+              sol=0, cavail=0, tapped=0)
     out = {k: [] for k in ("lands", "mana", "spent", "wasted", "drawn", "gas",
                            "discards", "missed", "empty", "cast", "idle", "dead")}
 
@@ -256,13 +268,22 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
                 return True
         return False
 
-    def land_drop():
-        if not st["played"] and (LAND, 0) in hand:
-            hand.remove((LAND, 0))
-            st["lands"] += 1
-            st["played"] = True
+    def land_drop(kind=None):
+        if st["played"]:
+            return
+        if kind is None:
+            # Mid-turn (after drawing): the untapped land if you have one.
+            kind = LAND if (LAND, 0) in hand else TAPLAND
+        if (kind, 0) not in hand:
+            return
+        hand.remove((kind, 0))
+        st["lands"] += 1
+        st["played"] = True
+        if kind == LAND:
             st["avail"] += 1
             st["cavail"] += 1
+        else:
+            st["tapped"] += 1
 
     def pips(card):
         if not colors or card[0] in (SOL, ROCK):
@@ -367,50 +388,84 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         draw(1 + st["engines"])
         st["avail"] = st["lands"] + st["rocks"] + st["dorks_ready"]
         st["cavail"] = st["avail"] - 2 * st["sol"]
-        land_drop()
-        mana_now = st["lands"] + st["rocks"] + st["dorks_ready"]
         before = st["spent"] + st["other"]
         early = t <= RAMP_FIRST_UNTIL
-        while True:
-            if try_commander():
-                continue
-            if early and (try_ramp() or (engine_early and try_engine())):
-                continue
-            if need_cards() and try_draw_spell():
-                continue
-            if try_spell():
-                continue
-            if try_draw_spell():
-                continue
-            if (not early and try_ramp()) or try_engine():
-                continue
-            break
+
+        def main_phase():
+            while True:
+                if try_commander():
+                    continue
+                if early and (try_ramp() or (engine_early and try_engine())):
+                    continue
+                if need_cards() and try_draw_spell():
+                    continue
+                if try_spell():
+                    continue
+                if try_draw_spell():
+                    continue
+                if (not early and try_ramp()) or try_engine():
+                    continue
+                break
+
+        def run_turn(kind):
+            land_drop(kind)
+            # Mana you have this turn before casting anything (tapped land
+            # not counted).
+            st["mana_now"] = st["lands"] - st["tapped"] + st["rocks"] + st["dorks_ready"]
+            main_phase()
+            return st["spent"] + st["other"]
+
+        both = (LAND, 0) in hand and (TAPLAND, 0) in hand
+        if not both or tap_policy == "untapped_first":
+            run_turn(None)
+        elif tap_policy == "tapped_first":
+            run_turn(TAPLAND)
+        else:
+            # Smart: try the untapped land, then the tapped one, and keep the
+            # tapped one unless it costs you mana this turn. The game has no
+            # randomness inside a turn, so this is an exact look ahead.
+            snap = (list(hand), list(lib), dict(st))
+
+            def restore():
+                hand[:] = snap[0]
+                lib[:] = snap[1]
+                st.clear()
+                st.update(snap[2])
+            got_untapped = run_turn(LAND)
+            restore()
+            if run_turn(TAPLAND) < got_untapped:
+                restore()
+                run_turn(LAND)
         if not st["played"]:
             st["missed"] += 1
+        mana_now = st["mana_now"]
+        st["tapped"] = 0
         out["idle"].append(st["spent"] + st["other"] == before and st["t"] >= 2)
         out["dead"].append(len([c for c in hand if c[0] in (SPELL, VALUE)
                                 and c[1] > mana_now + 1]))
         st["wasted"] += st["avail"]
-        nonland = [c for c in hand if c[0] != LAND]
+        nonland = [c for c in hand if c[0] not in LANDS]
         out["empty"].append(len(nonland) == 0)
         while len(hand) > HAND_LIMIT:
-            if count(hand, LAND) > 2:
-                hand.remove((LAND, 0))
+            if count(hand, *LANDS) > 2:
+                hand.remove((TAPLAND, 0) if (TAPLAND, 0) in hand else (LAND, 0))
             else:
-                nl = [c for c in hand if c[0] != LAND]
-                hand.remove(max(nl, key=lambda c: c[1]) if nl else (LAND, 0))
+                nl = [c for c in hand if c[0] not in LANDS]
+                hand.remove(max(nl, key=lambda c: c[1]) if nl
+                            else (TAPLAND, 0) if (TAPLAND, 0) in hand else (LAND, 0))
             st["discards"] += 1
         out["lands"].append(st["lands"])
         out["mana"].append(mana_now)
         out["spent"].append(st["spent"])
         out["wasted"].append(st["wasted"])
         out["drawn"].append(st["drawn"])
-        out["gas"].append(len([c for c in hand if c[0] != LAND]))
+        out["gas"].append(len([c for c in hand if c[0] not in LANDS]))
         out["discards"].append(st["discards"])
         out["missed"].append(st["missed"])
         out["cast"].append(st["cast"])
     out["cmdr_turn"] = st["cmdr"] or turns + 1
     return out
+
 
 
 class Tally:
