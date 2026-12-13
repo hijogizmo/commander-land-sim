@@ -147,8 +147,11 @@ def mulligan(deck, rng):
 
 # ---------------------------------------------------------------- one game
 
-def play(hand, lib, commander=4):
-    """Goldfish turns 1-10. Returns a dict of per-turn lists."""
+def play(hand, lib, commander=4, search_rng=None):
+    """Goldfish turns 1-10. Returns a dict of per-turn lists.
+    search_rng: if given, Rampant Growth and Cultivate take a random land
+    from the library (as a real search then shuffle does). Left out, they take
+    the next land down, which is what the published video used."""
     hand = list(hand)
     lib = list(lib)
     pos = 0
@@ -175,6 +178,12 @@ def play(hand, lib, commander=4):
     def fetch_land():
         """Take a land out of the library (the rest stays in order)."""
         nonlocal pos
+        if search_rng is not None:
+            idx = [i for i in range(pos, len(lib)) if lib[i][0] == LAND]
+            if not idx:
+                return False
+            lib.pop(search_rng.choice(idx))
+            return True
         for i in range(pos, len(lib)):
             if lib[i][0] == LAND:
                 lib.pop(i)
@@ -327,11 +336,14 @@ HAND_FILTERS = {
 
 
 def deck_test(lands=36, ramp=None, draw=3, commander=4, games=20000, seed=1,
-              hand=None):
+              hand=None, random_search=False):
     """Whole games with the mulligan rule. hand: optional name from
     HAND_FILTERS; only games whose kept hand passes it count
-    (for example "rock-only": a 2-mana rock and no other ramp)."""
+    (for example "rock-only": a 2-mana rock and no other ramp).
+    random_search: land searches take a random land, not the next one.
+    Uses its own random stream, so the shuffles match the default run."""
     rng = random.Random(seed)
+    srng = random.Random(seed + 1_000_003) if random_search else None
     deck = build_deck(lands, ramp, draw)
     t = Tally()
     keep = HAND_FILTERS[hand] if hand else None
@@ -339,7 +351,7 @@ def deck_test(lands=36, ramp=None, draw=3, commander=4, games=20000, seed=1,
         h, lib, m = mulligan(deck, rng)
         if keep and not keep(h):
             continue
-        t.game(play(h, lib, commander), m)
+        t.game(play(h, lib, commander, srng), m)
     r = t.result()
     r.update({"lands": lands, "draw": draw, "commander": commander})
     r.update({k: (ramp or {}).get(k, 0) for k in RAMP})
@@ -384,10 +396,13 @@ if __name__ == "__main__":
     d.add_argument("--games", type=int, default=20000)
     d.add_argument("--seed", type=int, default=1)
     d.add_argument("--json", action="store_true")
+    d.add_argument("--random-search", action="store_true",
+                   help="land searches take a random land (off by default to match the video)")
     a = ap.parse_args()
     mix = ramp_mix(a.ramp) if a.ramp is not None else {
         SOL: a.sol, ROCK: a.rocks, DORK: a.dorks, GROWTH: a.growth, CULT: a.cultivate}
-    r = deck_test(a.lands, mix, a.draw, a.commander, a.games, a.seed)
+    r = deck_test(a.lands, mix, a.draw, a.commander, a.games, a.seed,
+                  random_search=a.random_search)
     print(json.dumps(r, indent=2) if a.json else "", end="")
     if not a.json:
         show(r)
