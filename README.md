@@ -90,6 +90,16 @@ cd tapped
 python3 tapped.py deck --tapped 10 --compare
 ```
 
+## New: five lands in your opening hand?
+
+The [`five-lands/`](five-lands/) folder has the code behind our five lands video. Give it your hand and it plays
+it out both ways, kept and mulliganed:
+
+```
+cd five-lands
+python3 fivelands.py hand --cards 2 3
+```
+
 ## Bonus: can you cast a 5-drop commander on turn 3?
 
 Our "You asked, we answered" videos take a deck question from the comments and simulate it. The
