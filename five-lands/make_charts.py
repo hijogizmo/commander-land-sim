@@ -149,10 +149,10 @@ def main():
     bar_chart("1_on_time.png", t1, bars, "Games, %", 115)
 
     # 2. The catch: empty hand -------------------------------------------------
-    t2 = "No spells left in hand at the end of turn 6"
-    bars = [("Keep", float(free["keep_empty_t6"]), HIGHLIGHT),
-            ("Free mulligan", float(free["mull_empty_t6"]), SERIES[0])]
-    bar_chart("2_empty_hand.png", t2, bars, "Games, %", 65)
+    t2 = "No spells left in hand at the end of turn 8"
+    bars = [("Keep", float(free["keep_empty_t8"]), HIGHLIGHT),
+            ("Free mulligan", float(free["mull_empty_t8"]), SERIES[0])]
+    bar_chart("2_empty_hand.png", t2, bars, "Games, %", 80)
 
     # 3. Turn by turn: keep minus mulligan -------------------------------------
     for state in ("a", "b"):

@@ -46,9 +46,8 @@ class FloodTally(Tally):
         a("cmdr_by_t4", r["cmdr_turn"] <= 4)
         a("cmdr_by_t5", r["cmdr_turn"] <= 5)
         # Turns 2-8 where you had nothing left to cast and did nothing.
+        # (Empty hand by turn, empty_tN, is already in the curve tally.)
         a("idle_t2_t8", sum(r["idle"][1:8]))
-        a("empty_t6", r["empty"][5])
-        a("empty_t8", r["empty"][7])
         for T in (3, 4, 5):
             a(f"spent_t1_t{T}", r["spent"][T - 1])
 
@@ -140,6 +139,7 @@ ROWS = [("Commander cast on turn", "cmdr_turn", "{:.2f}"),
         ("Spells cast, turns 1-8", "cast_t1_t8", "{:.1f}"),
         ("Turns 2-8 with nothing cast", "idle_t2_t8", "{:.2f}"),
         ("Empty hand, end of turn 6", "empty_t6", "{:.1%}"),
+        ("Empty hand, end of turn 8", "empty_t8", "{:.1%}"),
         ("Missed land drops, turns 1-6", "missed_t1_t6", "{:.2f}")]
 
 

@@ -22,7 +22,7 @@ python3 fivelands.py hand --already-mulled       # your free mulligan is used up
 - `--commander`      your commander's mana value (default 4)
 
 You get keep vs mulligan side by side: when your commander comes down, mana spent on spells by turns 4, 6,
-8, 10 and 12, spells cast, turns with nothing to do, and how often your hand is out of spells by turn 6.
+8, 10 and 12, spells cast, turns with nothing to do, and how often your hand is out of spells by turns 6 and 8.
 The verdict uses mana spent by turn 8, like the slow hand video.
 
 Rebuild the video's data and charts:
