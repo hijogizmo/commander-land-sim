@@ -3,6 +3,8 @@
 Runs every experiment for the ramp episode and writes data/*.csv.
     python3 run_experiments.py               # 40,000 games per deck
     python3 run_experiments.py --games 5000  # quick draft
+    python3 run_experiments.py --random-search --out data_random_search
+                                             # land searches take a random land
 Only needs the Python standard library.
 """
 import argparse
@@ -48,7 +50,13 @@ def only(**k):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--games", type=int, default=40000)
-    g = ap.parse_args().games
+    ap.add_argument("--random-search", action="store_true",
+                    help="Rampant Growth/Cultivate take a random land, not the next one")
+    ap.add_argument("--out", default="data", help="output folder (default data)")
+    a = ap.parse_args()
+    g = a.games
+    global DATA
+    DATA = os.path.join(HERE, a.out)
     os.makedirs(DATA, exist_ok=True)
     per_turn = [f"spent_t{t}" for t in range(1, TURNS + 1)] + \
                [f"mana_t{t}" for t in range(1, TURNS + 1)]
@@ -96,6 +104,9 @@ def main():
                      ("rock in hand", "rock-only"), ("no ramp in hand", "no-ramp"))]
 
     flat = [(name, kw) for name, lst in jobs.items() for kw in lst]
+    if a.random_search:
+        for _, kw in flat:
+            kw["random_search"] = True
     with Pool() as pool:
         res = pool.map(run, [kw for _, kw in flat])
     for name in jobs:

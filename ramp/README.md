@@ -40,3 +40,10 @@ python3 make_charts.py          # charts/*.png
 - Rampant Growth and Cultivate take a land out of your library. Their lands enter tapped (Cultivate's second land goes to hand).
   Mana creatures tap from the turn after you cast them.
 - Goldfish: no opponents, no removal, no board wipes, no colors. The commander is cast once.
+
+### Correction (December 2026)
+
+The video's sim had Rampant Growth and Cultivate take the next land in the library instead of a random one.
+`python3 run_experiments.py --random-search --out data_random_search` reruns everything the right way,
+and [random_search_check.md](random_search_check.md) compares every number in the video.
+Short version: the headline holds and gets stronger, but for 6- and 7-mana commanders the best ramp count tops out around ten, a bit under twice the mana value.
