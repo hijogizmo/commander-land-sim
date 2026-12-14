@@ -52,7 +52,8 @@ import random
 
 LAND, SPELL = "land", "spell"
 TAPLAND = "tapland"   # a land that enters tapped (added for the tapped lands episode)
-LANDS = (LAND, TAPLAND)
+FETCH = "fetch"       # a fetchland that finds a basic, untapped (added for bonus video 4)
+LANDS = (LAND, TAPLAND, FETCH)
 SOL, ROCK, DORK, GROWTH, CULT = "sol", "rock", "dork", "growth", "cultivate"
 CANTRIP, DRAW2, DRAW3, ENGINE, VALUE = "cantrip", "draw2", "draw3", "engine", "value"
 RAMP = (SOL, DORK, ROCK, GROWTH, CULT)          # cast in this order
@@ -97,12 +98,14 @@ def draw_mix(n):
     return mix(DRAW_ORDER, DRAWS, n)
 
 
-def build_deck(lands=36, ramp=None, draw=None, curve=None, tapped=0):
+def build_deck(lands=36, ramp=None, draw=None, curve=None, tapped=0, fetches=0):
     """99 cards: lands, ramp, draw, and other spells filling the rest on a
-    typical curve. tapped: how many of the lands enter the battlefield tapped."""
-    if tapped > lands:
-        raise ValueError("more tapped lands than lands")
-    deck = [(LAND, 0)] * (lands - tapped) + [(TAPLAND, 0)] * tapped
+    typical curve. tapped: how many of the lands enter the battlefield tapped.
+    fetches: how many of the lands are fetchlands (the rest are basics)."""
+    if tapped + fetches > lands:
+        raise ValueError("more tapped lands and fetchlands than lands")
+    deck = ([(LAND, 0)] * (lands - tapped - fetches) + [(TAPLAND, 0)] * tapped
+            + [(FETCH, 0)] * fetches)
     for k, n in list((ramp or {}).items()) + list((draw or {}).items()):
         deck += [(k, COST[k])] * n
     curve = dict(curve or DEFAULT_CURVE)
@@ -194,11 +197,19 @@ def keep_rule(hand, mulls, to_bottom):
     return lands >= 1
 
 
+def spare_land(hand):
+    """The land you'd rather lose: tapped first, then a basic, then a fetch."""
+    for k in (TAPLAND, LAND, FETCH):
+        if (k, 0) in hand:
+            return (k, 0)
+    return None
+
+
 def bottom_cards(hand, k):
     hand = list(hand)
     for _ in range(k):
         if count(hand, *LANDS) > 4:
-            pick = (TAPLAND, 0) if (TAPLAND, 0) in hand else (LAND, 0)
+            pick = spare_land(hand)
         else:
             spells = [c for c in hand if c[0] == SPELL]
             others = [c for c in hand if c[0] not in LANDS]
@@ -207,7 +218,7 @@ def bottom_cards(hand, k):
             elif others:
                 pick = max(others, key=lambda c: c[1])
             else:
-                pick = (TAPLAND, 0) if (TAPLAND, 0) in hand else (LAND, 0)
+                pick = spare_land(hand)
         hand.remove(pick)
     return hand
 
@@ -231,7 +242,7 @@ def mulligan(deck, rng):
 # ---------------------------------------------------------------- one game
 
 def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
-         cmdr_pips=2, tap_policy="smart"):
+         cmdr_pips=2, tap_policy="smart", ramp_thins=True, search_rng=None):
     """One goldfish game. colors=True (added for the Sol Ring episode) adds a
     simple color rule: Sol Ring makes colorless mana, everything else makes
     colored mana. Your commander needs cmdr_pips colored mana, every other
@@ -244,7 +255,20 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
       smart         play out the turn both ways and play the tapped land
                     unless the untapped one lets you spend more mana this turn
       tapped_first  always play the tapped land first (get it out of the way)
-      untapped_first always play the untapped land first (save the tapped one)"""
+      untapped_first always play the untapped land first (save the tapped one)
+
+    Fetchlands (added for bonus video 4) only matter if the deck has some
+    (build_deck(..., fetches=N)). A fetch is played first when you have one
+    and cracked right away: a basic leaves your library and comes in untapped.
+    ramp_thins=False is a what-if for the same video: Rampant Growth and
+    Cultivate make their lands out of thin air instead of taking them from
+    your library, so you can see what the thinning alone is worth.
+
+    search_rng (also bonus video 4): when you search your library you shuffle
+    it, so the basic you take is a random one. Give a random.Random here and
+    the sim takes a random basic. Without it the sim takes the next basic in
+    the library, as the earlier videos did (that slightly overstates what
+    thinning does to your next few draws)."""
     hand = list(hand)
     lib = list(lib)
     st = dict(pos=0, lands=0, rocks=0, dorks_ready=0, dorks_new=0, engines=0,
@@ -252,19 +276,35 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
               discards=0, missed=0, played=False, avail=0, t=0, cast=0,
               sol=0, cavail=0, tapped=0)
     out = {k: [] for k in ("lands", "mana", "spent", "wasted", "drawn", "gas",
-                           "discards", "missed", "empty", "cast", "idle", "dead")}
+                           "discards", "missed", "empty", "cast", "idle", "dead",
+                           "land_draws")}
+    st["land_draws"] = 0
+    st["thinned"] = 0
 
     def draw(n):
         for _ in range(n):
             if st["pos"] < len(lib):
                 hand.append(lib[st["pos"]])
+                st["land_draws"] += lib[st["pos"]][0] in LANDS
                 st["pos"] += 1
                 st["drawn"] += 1
 
-    def fetch_land():
+    def fetch_land(thin=True):
+        """Take a basic from the library (Rampant Growth, Cultivate, a
+        fetchland). thin=False: the basic comes from outside the game."""
+        if not thin:
+            return True
+        if search_rng is not None:
+            basics = [i for i in range(st["pos"], len(lib)) if lib[i] == (LAND, 0)]
+            if not basics:
+                return False
+            lib.pop(search_rng.choice(basics))
+            st["thinned"] += 1
+            return True
         for i in range(st["pos"], len(lib)):
-            if lib[i][0] == LAND:
+            if lib[i] == (LAND, 0):
                 lib.pop(i)
+                st["thinned"] += 1
                 return True
         return False
 
@@ -273,13 +313,17 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
             return
         if kind is None:
             # Mid-turn (after drawing): the untapped land if you have one.
-            kind = LAND if (LAND, 0) in hand else TAPLAND
+            kind = LAND if (LAND, 0) in hand or (FETCH, 0) in hand else TAPLAND
+        if kind == LAND and (FETCH, 0) in hand:
+            kind = FETCH                      # untapped too, and thins
         if (kind, 0) not in hand:
             return
         hand.remove((kind, 0))
-        st["lands"] += 1
         st["played"] = True
-        if kind == LAND:
+        if kind == FETCH and not fetch_land():
+            return                            # no basic left to find
+        st["lands"] += 1
+        if kind in (LAND, FETCH):
             st["avail"] += 1
             st["cavail"] += 1
         else:
@@ -330,9 +374,9 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
                 elif k == DORK:
                     st["dorks_new"] += 1
                 else:
-                    if fetch_land():
+                    if fetch_land(ramp_thins):
                         st["lands"] += 1          # enters tapped
-                    if k == CULT and fetch_land():
+                    if k == CULT and fetch_land(ramp_thins):
                         hand.append((LAND, 0))
                         land_drop()
                 return True
@@ -415,7 +459,7 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
             main_phase()
             return st["spent"] + st["other"]
 
-        both = (LAND, 0) in hand and (TAPLAND, 0) in hand
+        both = ((LAND, 0) in hand or (FETCH, 0) in hand) and (TAPLAND, 0) in hand
         if not both or tap_policy == "untapped_first":
             run_turn(None)
         elif tap_policy == "tapped_first":
@@ -448,11 +492,10 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         out["empty"].append(len(nonland) == 0)
         while len(hand) > HAND_LIMIT:
             if count(hand, *LANDS) > 2:
-                hand.remove((TAPLAND, 0) if (TAPLAND, 0) in hand else (LAND, 0))
+                hand.remove(spare_land(hand))
             else:
                 nl = [c for c in hand if c[0] not in LANDS]
-                hand.remove(max(nl, key=lambda c: c[1]) if nl
-                            else (TAPLAND, 0) if (TAPLAND, 0) in hand else (LAND, 0))
+                hand.remove(max(nl, key=lambda c: c[1]) if nl else spare_land(hand))
             st["discards"] += 1
         out["lands"].append(st["lands"])
         out["mana"].append(mana_now)
@@ -463,6 +506,8 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         out["discards"].append(st["discards"])
         out["missed"].append(st["missed"])
         out["cast"].append(st["cast"])
+        out["land_draws"].append(st["land_draws"])
+    out["thinned"] = st["thinned"]
     out["cmdr_turn"] = st["cmdr"] or turns + 1
     return out
 

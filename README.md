@@ -101,6 +101,17 @@ cd bonus-01-turn3-commander
 python3 t3cmdr.py deck --dorks 10 --rocks 3 --hunt
 ```
 
+## Bonus: do fetchlands thin your deck?
+
+The [`bonus-04-deck-thinning/`](bonus-04-deck-thinning/) folder answers a question we got twice: how much does a
+fetchland or Cultivate pulling lands out of your library help you draw spells? Compare your deck with and without
+fetches, same shuffles:
+
+```
+cd bonus-04-deck-thinning
+python3 thin.py deck --fetches 10 --compare
+```
+
 ## Rebuild the video's charts
 
 ```
