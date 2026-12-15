@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+"""
+Colored mana for the Commander goldfish sim (added for the missing color
+episode, built so later videos can reuse it with three or five colors).
+
+The mana curve episode's sim (../curve/curve.py) counts mana but mostly
+ignores color. This file plays the same games with real colors:
+
+  - Every land makes one color (a basic) or several (a dual, Command Tower).
+  - Every spell has colored pips: "G" is one green, "GG" two green,
+    "GU" one green and one blue. The rest of its cost is generic.
+  - Your commander needs one pip of each of its colors.
+  - Ramp and draw have colors too. By default ramp is your first color
+    (green: Llanowar Elves, Rampant Growth, Cultivate) and draw is your last
+    (blue: Night's Whisper style draw, Rhystic Study). Sol Ring and 2-mana
+    rocks cost generic mana. Sol Ring makes colorless mana; the other rocks
+    make any of your colors (Arcane Signet, Talismans).
+  - Land search (Rampant Growth, Cultivate) takes a random basic of the color
+    you're shortest on.
+
+Everything else matches curve.py's play rules: one land a turn, commander as
+soon as you can pay for it, ramp and draw engines first on turns 1-4, then
+the biggest spell you can pay for, again and again, discard down to seven.
+When you pay, the sim matches your colored pips to your mana sources
+exactly (so it never taps your only blue source for generic mana if it can
+avoid it), and spends colorless mana and your most plentiful color first.
+
+With no colors at all (every card's pips set to "") this plays exactly the
+same games as curve.play (checked in check_same.py).
+
+Cards are tuples (kind, mana value, colors). For lands, colors is what the
+land makes; for everything else it is the colored pips the card needs.
+
+Requires only the Python standard library.
+"""
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "curve"))
+from curve import (CANTRIP, CARDS, COST, CULT, DORK, DRAW2, DRAW3,  # noqa: E402,F401
+                   DRAW_SPELLS, DRAWS, ENGINE, GROWTH, HAND_LIMIT, LAND, RAMP,
+                   RAMP_FIRST_UNTIL, ROCK, SOL, SPELL, TURNS, VALUE, build_deck,
+                   curve_for, draw_mix, ramp_mix)
+
+FIX_RAMP = (ROCK, GROWTH, CULT)      # ramp that can find or make your missing color
+
+
+def is_land(c):
+    return c[0] == LAND
+
+
+def makes(c, deck_colors):
+    """What a permanent adds to your mana: a list of sources, each a string
+    of the colors it can make ("" is colorless)."""
+    if c[0] == LAND:
+        return [c[2]]
+    if c[0] == SOL:
+        return ["", ""]
+    if c[0] == ROCK:
+        return [deck_colors]
+    if c[0] == DORK:
+        return [c[2]]
+    return []
+
+
+# ---------------------------------------------------------------- the deck
+
+def color_deck(deck, colors="GU", duals=6, split=None, gold=0.1, double=0.25,
+               ramp_color=None, draw_color=None, seed=0):
+    """Give curve.build_deck's 99 cards colors.
+
+    colors      the commander's colors, e.g. "GU"
+    duals       lands that make every color (duals, Command Tower)
+    split       weight of each color among basics and one-color spells
+                (default even). split=(2, 1) is a deck that is mostly green
+                with a blue splash.
+    gold        share of the other spells that need every color
+    double      share of the one-color spells costing 3 or more that need two
+                pips of their color (Cultivate-style "GG" cards are rare)
+    ramp_color  color of dorks, Rampant Growth and Cultivate (default: first)
+    draw_color  color of the draw spells and engines (default: last)
+    """
+    n = len(colors)
+    split = list(split or [1] * n)
+    ramp_color = ramp_color or colors[0]
+    draw_color = draw_color or colors[-1]
+    rng = random.Random(seed)
+
+    def deal_out(k):
+        """k colors spread by weight, largest remainder."""
+        raw = [k * w / sum(split) for w in split]
+        got = [int(x) for x in raw]
+        for i in sorted(range(n), key=lambda i: raw[i] - got[i], reverse=True)[:k - sum(got)]:
+            got[i] += 1
+        out = []
+        for col, g in zip(colors, got):
+            out += [col] * g
+        return out
+
+    lands = [c for c in deck if c[0] == LAND]
+    if duals > len(lands):
+        raise ValueError("more duals than lands")
+    out = [(LAND, 0, colors)] * duals
+    out += [(LAND, 0, col) for col in deal_out(len(lands) - duals)]
+    spells = [c for c in deck if c[0] == SPELL]
+    ngold = round(gold * len(spells)) if n > 1 else 0
+    labels = [colors] * ngold + deal_out(len(spells) - ngold)
+    rng.shuffle(labels)
+    singles = [i for i, (c, lab) in enumerate(zip(spells, labels))
+               if len(lab) == 1 and c[1] >= 3]
+    for i in rng.sample(singles, round(double * len(singles))):
+        labels[i] = labels[i] * 2
+    for c, lab in zip(spells, labels):
+        out.append((SPELL, c[1], lab))
+    for c in deck:
+        if c[0] in (SOL, ROCK):
+            out.append((c[0], c[1], ""))
+        elif c[0] in (DORK, GROWTH, CULT):
+            out.append((c[0], c[1], ramp_color))
+        elif c[0] in DRAWS:
+            out.append((c[0], c[1], draw_color))
+    if len(out) != len(deck):
+        raise ValueError("lost a card")
+    return out
+
+
+def plain_deck(deck):
+    """curve.build_deck's cards with no colors: same games as curve.play."""
+    return [(c[0], c[1], "*" if c[0] == LAND else "") for c in deck]
+
+
+def make_deck(lands=36, ramp=8, draw=10, avg=None, **color_kw):
+    rm, dm = ramp_mix(ramp), draw_mix(draw)
+    curve = curve_for(avg, lands, rm, dm) if avg is not None else None
+    return color_deck(build_deck(lands, rm, dm, curve), **color_kw)
+
+
+# ---------------------------------------------------------------- paying
+
+def pay_plan(pool, need, generic):
+    """Which sources in pool (a list of color strings) pay for `need` colored
+    pips plus `generic`? Returns the indices to tap, or None if you can't.
+    Pips are matched exactly (bipartite matching). Generic mana comes from
+    colorless sources first, then one-color sources of your most plentiful
+    color, duals last."""
+    if len(need) + generic > len(pool):
+        return None
+    match = {}                                # pool index -> pip index
+    if need:
+        have = {col: sum(col in s for s in pool) for col in set(need)}
+        order = sorted(range(len(need)), key=lambda i: have[need[i]])
+        cand = [sorted((j for j, s in enumerate(pool) if need[i] in s),
+                       key=lambda j: len(pool[j])) for i in range(len(need))]
+
+        def augment(i, seen):
+            for j in cand[i]:
+                if j in seen:
+                    continue
+                seen.add(j)
+                if j not in match or augment(match[j], seen):
+                    match[j] = i
+                    return True
+            return False
+
+        for i in order:
+            if not augment(i, set()):
+                return None
+    rest = [j for j in range(len(pool)) if j not in match]
+    if len(rest) < generic:
+        return None
+    if generic:
+        count = {}
+        for j in rest:
+            for col in pool[j]:
+                count[col] = count.get(col, 0) + 1
+        rest.sort(key=lambda j: (len(pool[j]), -sum(count[c] for c in pool[j])))
+    return list(match) + rest[:generic]
+
+
+# ---------------------------------------------------------------- one game
+
+def play(hand, lib, commander=4, cmdr_colors="GU", deck_colors="GU", turns=TURNS,
+         search_rng=None):
+    """One goldfish game with colors. Same flow as curve.play. Returns the
+    same per-turn lists as curve.play plus:
+      all_colors   per turn: your mana could make every one of your colors
+      stuck        per turn: cards in hand you can't pay the colors for with
+                   the mana you have out (even with enough mana)
+      colors_turn  the first turn your mana could make every color"""
+    hand = list(hand)
+    lib = list(lib)
+    perm = []           # mana sources out (strings of colors)
+    pool = []           # untapped this turn
+    new_dorks = []
+    st = dict(pos=0, cmdr=None, spent=0, other=0, wasted=0, drawn=0, discards=0,
+              missed=0, played=False, t=0, cast=0, engines=0, engines_new=0,
+              land_draws=0, thinned=0, mana_now=0, lands=0, colors_turn=None)
+    out = {k: [] for k in ("lands", "mana", "spent", "wasted", "drawn", "gas",
+                           "discards", "missed", "empty", "cast", "idle", "dead",
+                           "land_draws", "all_colors", "stuck")}
+    cmdr_need = cmdr_colors
+
+    def draw(n):
+        for _ in range(n):
+            if st["pos"] < len(lib):
+                hand.append(lib[st["pos"]])
+                st["land_draws"] += is_land(lib[st["pos"]])
+                st["pos"] += 1
+                st["drawn"] += 1
+
+    def color_count(col, with_hand=False):
+        n = sum(col in s for s in perm)
+        if with_hand:
+            n += sum(1 for c in hand if is_land(c) and col in c[2])
+        return n
+
+    def fetch_land():
+        """Take a basic from the library: the color you're shortest on
+        (lands out plus lands in hand), a random one of that color."""
+        basics = [i for i in range(st["pos"], len(lib)) if is_land(lib[i]) and len(lib[i][2]) == 1]
+        if not basics:
+            return None
+        if len(deck_colors) > 1:
+            want = sorted(deck_colors, key=lambda col: color_count(col, True))
+            for col in want:
+                pick = [i for i in basics if lib[i][2] == col]
+                if pick:
+                    basics = pick
+                    break
+        i = search_rng.choice(basics) if search_rng is not None else basics[0]
+        st["thinned"] += 1
+        return lib.pop(i)
+
+    def colors_out():
+        return set("".join(perm))
+
+    def land_score(c):
+        """How good a land is to play now: how many cards in hand (and your
+        commander) it lets you pay the colors for, then duals, then the color
+        you have least of."""
+        have = colors_out() | set(c[2])
+        wants = [x[2] for x in hand if not is_land(x)]
+        if st["cmdr"] is None:
+            wants.append(cmdr_need)
+        ok = sum(all(p in have for p in w) for w in wants)
+        return (ok, len(c[2]), -min(color_count(col) for col in c[2]) if c[2] else 0)
+
+    def land_drop():
+        if st["played"]:
+            return
+        lands = [c for c in hand if is_land(c)]
+        if not lands:
+            return
+        if len(set(lands)) == 1:
+            c = lands[0]
+        else:
+            c = max(lands, key=land_score)
+        hand.remove(c)
+        st["played"] = True
+        st["lands"] += 1
+        perm.append(c[2])
+        pool.append(c[2])
+
+    def can_pay(card):
+        return pay_plan(pool, card[2], card[1] - len(card[2])) is not None
+
+    def spend(cost, need):
+        plan = pay_plan(pool, need, cost - len(need))
+        for j in sorted(plan, reverse=True):
+            pool.pop(j)
+
+    def pay(card):
+        hand.remove(card)
+        spend(card[1], card[2])
+
+    def first(kind):
+        for c in hand:
+            if c[0] == kind and can_pay(c):
+                return c
+        return None
+
+    def try_commander():
+        if st["cmdr"] is None and pay_plan(pool, cmdr_need, commander - len(cmdr_need)) is not None:
+            spend(commander, cmdr_need)
+            st["spent"] += commander
+            st["cmdr"] = st["t"]
+            return True
+        return False
+
+    def try_ramp():
+        for k in RAMP:
+            c = first(k)
+            if c is None:
+                continue
+            pay(c)
+            st["other"] += c[1]
+            if k in (SOL, ROCK):
+                src = makes(c, deck_colors)
+                perm.extend(src)
+                pool.extend(src)
+            elif k == DORK:
+                new_dorks.append(c[2])
+            else:
+                got = fetch_land()
+                if got is not None:
+                    st["lands"] += 1          # enters tapped
+                    perm.append(got[2])
+                if k == CULT:
+                    got = fetch_land()
+                    if got is not None:
+                        hand.append(got)
+                        land_drop()
+            return True
+        return False
+
+    def try_engine():
+        c = first(ENGINE)
+        if c is None:
+            return False
+        pay(c)
+        st["other"] += c[1]
+        st["engines_new"] += 1
+        return True
+
+    def castable_spells():
+        return [c for c in hand if c[0] in (SPELL, VALUE) and can_pay(c)]
+
+    def try_draw_spell():
+        fits = [c for c in hand if c[0] in DRAW_SPELLS and can_pay(c)]
+        if not fits:
+            return False
+        c = max(fits, key=lambda c: (CARDS[c[0]], -c[1]))
+        pay(c)
+        st["other"] += c[1]
+        draw(CARDS[c[0]])
+        land_drop()
+        return True
+
+    def try_spell():
+        fits = castable_spells()
+        if not fits:
+            return False
+        c = max(fits, key=lambda c: (c[1], c[0] == VALUE))
+        pay(c)
+        st["spent"] += c[1]
+        st["cast"] += 1
+        if c[0] == VALUE:
+            draw(1)
+            land_drop()
+        return True
+
+    def need_cards():
+        return not st["played"] or not castable_spells()
+
+    for t in range(1, turns + 1):
+        st["t"] = t
+        perm.extend(new_dorks)
+        new_dorks.clear()
+        st["engines"] += st["engines_new"]
+        st["engines_new"] = 0
+        st["played"] = False
+        draw(1 + st["engines"])
+        pool[:] = perm
+        before = st["spent"] + st["other"]
+        early = t <= RAMP_FIRST_UNTIL
+        land_drop()
+        st["mana_now"] = len(pool)
+        while True:
+            if try_commander():
+                continue
+            if early and (try_ramp() or try_engine()):
+                continue
+            if need_cards() and try_draw_spell():
+                continue
+            if try_spell():
+                continue
+            if try_draw_spell():
+                continue
+            if (not early and try_ramp()) or try_engine():
+                continue
+            break
+        if not st["played"]:
+            st["missed"] += 1
+        mana_now = st["mana_now"]
+        have = colors_out()
+        full = all(col in have for col in deck_colors)
+        if full and st["colors_turn"] is None:
+            st["colors_turn"] = t
+        out["all_colors"].append(full)
+        out["stuck"].append(sum(1 for c in hand if not is_land(c)
+                                and not all(p in have for p in c[2])))
+        out["idle"].append(st["spent"] + st["other"] == before and t >= 2)
+        out["dead"].append(len([c for c in hand if c[0] in (SPELL, VALUE)
+                                and c[1] > mana_now + 1]))
+        st["wasted"] += len(pool)
+        out["empty"].append(not any(not is_land(c) for c in hand))
+        while len(hand) > HAND_LIMIT:
+            lands = [c for c in hand if is_land(c)]
+            if len(lands) > 2:
+                # The land whose colors you have the most of.
+                hand.remove(max(lands, key=lambda c: (min(color_count(col) for col in c[2])
+                                                      if c[2] else 99, -len(c[2]))))
+            else:
+                nl = [c for c in hand if not is_land(c)]
+                hand.remove(max(nl, key=lambda c: c[1]) if nl else lands[0])
+            st["discards"] += 1
+        out["lands"].append(st["lands"])
+        out["mana"].append(mana_now)
+        out["spent"].append(st["spent"])
+        out["wasted"].append(st["wasted"])
+        out["drawn"].append(st["drawn"])
+        out["gas"].append(len([c for c in hand if not is_land(c)]))
+        out["discards"].append(st["discards"])
+        out["missed"].append(st["missed"])
+        out["cast"].append(st["cast"])
+        out["land_draws"].append(st["land_draws"])
+    out["thinned"] = st["thinned"]
+    out["cmdr_turn"] = st["cmdr"] or turns + 1
+    out["colors_turn"] = st["colors_turn"] or turns + 1
+    return out
+
+
+# ---------------------------------------------------------------- mulligans
+
+CHEAP_HELP = RAMP + (CANTRIP, DRAW2, VALUE)
+
+
+def keep_rule(hand, mulls, to_bottom):
+    """curve.py's keep rule (it counts lands, not colors)."""
+    lands = sum(is_land(c) for c in hand)
+    if mulls == 0:
+        return 3 <= lands <= 5 or (lands == 2 and any(c[0] in CHEAP_HELP for c in hand))
+    if to_bottom == 0:
+        return 2 <= lands <= 5
+    if to_bottom == 1:
+        return 2 <= lands <= 6
+    return lands >= 1
+
+
+def bottom_cards(hand, k):
+    """curve.py's rule for what goes to the bottom: a land if you have more
+    than four (one of your most common color), else your most expensive spell."""
+    hand = list(hand)
+    for _ in range(k):
+        lands = [c for c in hand if is_land(c)]
+        if len(lands) > 4:
+            pick = min(lands, key=lambda c: (len(c[2]), -sum(c[2] == x[2] for x in lands)))
+        else:
+            spells = [c for c in hand if c[0] == SPELL]
+            others = [c for c in hand if not is_land(c)]
+            if spells:
+                pick = max(spells, key=lambda c: c[1])
+            elif others:
+                pick = max(others, key=lambda c: c[1])
+            else:
+                pick = lands[0]
+        hand.remove(pick)
+    return hand
+
+
+def mulligan(deck, rng, mulls=1):
+    """London mulligan starting from `mulls` mulligans already taken.
+    mulls=0 is a fresh seven, mulls=1 the free mulligan (back to seven)."""
+    while True:
+        lib = deck[:]
+        rng.shuffle(lib)
+        hand, lib = lib[:7], lib[7:]
+        to_bottom = max(0, mulls - 1)
+        if to_bottom >= 4 or keep_rule(hand, mulls, to_bottom):
+            kept = bottom_cards(hand, to_bottom)
+            rest = list(hand)
+            for c in kept:
+                rest.remove(c)
+            return kept, lib + rest, mulls
+        mulls += 1
