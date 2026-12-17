@@ -4,6 +4,12 @@ How many lands does your Commander deck need? This is the code behind our video.
 It plays out tens of thousands of goldfish games of a 99-card Commander library
 and tells you how often you hit your land drops and have mana on curve.
 
+## No Python? Use the web page
+
+The [`web/`](web/) folder is a page that runs the same sim in your browser: type in your lands,
+ramp, card draw, average mana value and commander's cost and press Simulate. It plays the exact
+same games as the Python code (see [`web/README.md`](web/README.md)).
+
 ## Check your own deck
 
 You only need Python 3 (already on macOS and most Linux machines).
