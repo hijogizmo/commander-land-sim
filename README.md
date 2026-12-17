@@ -100,6 +100,16 @@ cd five-lands
 python3 fivelands.py hand --cards 2 3
 ```
 
+## New: your hand is missing a color?
+
+The [`missing-color/`](missing-color/) folder has the code behind our missing color video. It adds real colored
+mana to the sim. Give it your lands by color and it plays the hand out both ways:
+
+```
+cd missing-color
+python3 missingcolor.py hand --lands G G G --cards on on off off
+```
+
 ## Bonus: can you cast a 5-drop commander on turn 3?
 
 Our "You asked, we answered" videos take a deck question from the comments and simulate it. The
