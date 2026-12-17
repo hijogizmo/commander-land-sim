@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commander Deck Simulator</title>
+<meta name="claude:search" content="A Magic: The Gathering Commander deck simulator that plays thousands of goldfish games in the browser. Enter lands, ramp, card draw, average mana value and commander cost, then see tables and line charts of mana by turn and when the commander gets cast. Dark theme, optional side-by-side comparison of two decks.">
+<meta name="description" content="Play thousands of simulated games with your Commander deck and see how lands, ramp, card draw and your curve change how fast you cast your commander. Runs in your browser.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Commander Deck Simulator</h1>
+  <p class="lede">Tell it what's in your 99. It plays thousands of games with your deck and shows how fast your
+    mana comes together, when your commander hits the table and how much you actually get to cast.
+    Everything runs in your browser.</p>
+</header>
+
+<main>
+<form id="form" autocomplete="off">
+  <div class="decks">
+    <fieldset class="deck" data-deck="A">
+      <legend><span class="swatch a"></span>Your deck</legend>
+      <label>Lands <input name="lands" type="number" min="20" max="50" step="1" value="36" required></label>
+      <label>Ramp cards <small>rocks, dorks, land ramp</small>
+        <input name="ramp" type="number" min="0" max="24" step="1" value="8" required></label>
+      <label>Card draw <small>draw spells and engines</small>
+        <input name="draw" type="number" min="0" max="24" step="1" value="10" required></label>
+      <label>Average mana value <small>of nonland cards, as your deck site shows it</small>
+        <input name="avg" type="number" min="1" max="8" step="0.01" placeholder="typical"></label>
+      <p class="hint" data-hint="avg"></p>
+      <label>Commander's mana value <input name="commander" type="number" min="1" max="12" step="1" value="4" required></label>
+    </fieldset>
+
+    <fieldset class="deck" data-deck="B" hidden>
+      <legend><span class="swatch b"></span>Second deck</legend>
+      <label>Lands <input name="lands" type="number" min="20" max="50" step="1" value="37" required></label>
+      <label>Ramp cards <small>rocks, dorks, land ramp</small>
+        <input name="ramp" type="number" min="0" max="24" step="1" value="8" required></label>
+      <label>Card draw <small>draw spells and engines</small>
+        <input name="draw" type="number" min="0" max="24" step="1" value="10" required></label>
+      <label>Average mana value <small>of nonland cards, as your deck site shows it</small>
+        <input name="avg" type="number" min="1" max="8" step="0.01" placeholder="typical"></label>
+      <p class="hint" data-hint="avg"></p>
+      <label>Commander's mana value <input name="commander" type="number" min="1" max="12" step="1" value="4" required></label>
+    </fieldset>
+  </div>
+
+  <div class="controls">
+    <label class="check"><input type="checkbox" id="compare"> Compare with a second deck</label>
+    <label class="games">Games
+      <select id="games">
+        <option value="5000">5,000 (quick)</option>
+        <option value="20000" selected>20,000</option>
+        <option value="50000">50,000 (most precise)</option>
+      </select>
+    </label>
+    <button type="submit" id="go">Simulate</button>
+  </div>
+  <div class="progress" id="progress" hidden><div></div></div>
+  <p class="error" id="error" role="alert" hidden></p>
+</form>
+
+<section id="results" hidden aria-live="polite">
+  <h2>Results</h2>
+  <div class="tablewrap"><table id="stats"></table></div>
+  <p class="note" id="decknote"></p>
+
+  <div class="charts">
+    <figure class="chart" id="chart-mana">
+      <figcaption><b>Mana you have each turn</b><span>Lands, rocks and dorks on the battlefield, average</span></figcaption>
+      <div class="legend"></div><div class="plot"></div>
+    </figure>
+    <figure class="chart" id="chart-cmdr">
+      <figcaption><b>Chance your commander is out</b><span>Cast on or before each turn</span></figcaption>
+      <div class="legend"></div><div class="plot"></div>
+    </figure>
+    <figure class="chart" id="chart-spent">
+      <figcaption><b>Mana spent on real spells, so far</b><span>Commander and spells, not ramp or draw cards</span></figcaption>
+      <div class="legend"></div><div class="plot"></div>
+    </figure>
+  </div>
+
+  <details class="turns">
+    <summary>Turn by turn numbers</summary>
+    <div class="tablewrap"><table id="turntable"></table></div>
+  </details>
+
+  <div class="share">
+    <button type="button" id="copylink">Copy a link to these decks</button>
+    <span id="copied" hidden>Link copied</span>
+  </div>
+
+  <details class="cli">
+    <summary>Run the same thing in Python</summary>
+    <p>This page is a copy of the Python code from the videos, and it plays the exact same games.
+      With Python 3 and the <a href="https://github.com/hijogizmo/commander-land-sim">code from GitHub</a>,
+      this gives the same numbers:</p>
+    <pre id="cmdline"></pre>
+  </details>
+</section>
+
+<section class="about">
+  <h2>How it plays</h2>
+  <ul>
+    <li>Goldfish games: just you, no opponents, 12 turns each. Each game shuffles your deck, draws seven and plays it out.</li>
+    <li>Mulligans: London mulligan with the first one free, and everyone draws on turn 1. You keep 3 to 5 lands,
+      or 2 lands with a ramp or cheap draw card. After the free mulligan, any 2 to 5 lands.</li>
+    <li>Each turn you play a land, cast your commander as soon as you can, cast ramp and draw engines first in turns 1 to 4,
+      then the biggest spells you can afford. Draw spells go first when you still need a land or have nothing to cast.</li>
+    <li>Ramp is a typical mix: Sol Ring, 2-mana rocks, 1-mana dorks, Rampant Growth and Cultivate effects.
+      Card draw is a mix of draw-two spells, draw engines like Phyrexian Arena, creatures that draw a card, draw-three spells and cantrips.</li>
+    <li>Your other spells follow a typical Commander curve, tilted cheaper or pricier to match the average mana value you type in.
+      Leave it blank for the typical curve.</li>
+    <li>Colors, tapped lands and fetchlands aren't on this page yet. The commander's colors don't matter here: any land pays for anything.</li>
+  </ul>
+  <p>Want the details? Every rule is in the <a href="https://github.com/hijogizmo/commander-land-sim">open code on GitHub</a>,
+    and the videos walk through what the numbers mean on <a href="https://www.youtube.com/@hijogizmo">YouTube</a>.</p>
+</section>
+</main>
+
+<footer>
+  <p>Unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. Not approved or endorsed by Wizards.
+    Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.</p>
+</footer>
+
+<script src="sim.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
