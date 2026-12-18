@@ -54,6 +54,11 @@ LAND, SPELL = "land", "spell"
 TAPLAND = "tapland"   # a land that enters tapped (added for the tapped lands episode)
 FETCH = "fetch"       # a fetchland that finds a basic, untapped (added for bonus video 4)
 LANDS = (LAND, TAPLAND, FETCH)
+# Modal double-faced cards, a spell on the front and a land on the back
+# (added for bonus video 3). Card is (kind, mana value of the spell side).
+MDFC = "mdfc"         # land side can come in untapped (Shatterskull Smashing: pay 3 life)
+MDFC_T = "mdfc_t"     # land side always enters tapped (Bala Ged Recovery)
+MDFCS = (MDFC, MDFC_T)
 SOL, ROCK, DORK, GROWTH, CULT = "sol", "rock", "dork", "growth", "cultivate"
 CANTRIP, DRAW2, DRAW3, ENGINE, VALUE = "cantrip", "draw2", "draw3", "engine", "value"
 RAMP = (SOL, DORK, ROCK, GROWTH, CULT)          # cast in this order
@@ -98,16 +103,21 @@ def draw_mix(n):
     return mix(DRAW_ORDER, DRAWS, n)
 
 
-def build_deck(lands=36, ramp=None, draw=None, curve=None, tapped=0, fetches=0):
+def build_deck(lands=36, ramp=None, draw=None, curve=None, tapped=0, fetches=0,
+               mdfcs=0, mdfc_mv=3, mdfc_tapped=True):
     """99 cards: lands, ramp, draw, and other spells filling the rest on a
     typical curve. tapped: how many of the lands enter the battlefield tapped.
-    fetches: how many of the lands are fetchlands (the rest are basics)."""
+    fetches: how many of the lands are fetchlands (the rest are basics).
+    mdfcs (bonus video 3): spell/land cards on top of the lands, with a spell
+    side of mana value mdfc_mv. They take spell slots: the other spells fill
+    what's left. mdfc_tapped: the land side always enters tapped."""
     if tapped + fetches > lands:
         raise ValueError("more tapped lands and fetchlands than lands")
     deck = ([(LAND, 0)] * (lands - tapped - fetches) + [(TAPLAND, 0)] * tapped
             + [(FETCH, 0)] * fetches)
     for k, n in list((ramp or {}).items()) + list((draw or {}).items()):
         deck += [(k, COST[k])] * n
+    deck += [(MDFC_T if mdfc_tapped else MDFC, mdfc_mv)] * mdfcs
     curve = dict(curve or DEFAULT_CURVE)
     spells = []
     for mv in sorted(curve):
@@ -245,7 +255,8 @@ def mulligan(deck, rng):
 # ---------------------------------------------------------------- one game
 
 def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
-         cmdr_pips=2, tap_policy="smart", ramp_thins=True, search_rng=None):
+         cmdr_pips=2, tap_policy="smart", ramp_thins=True, search_rng=None,
+         mdfc_land_until=99, mdfc_smart=True):
     """One goldfish game. colors=True (added for the Sol Ring episode) adds a
     simple color rule: Sol Ring makes colorless mana, everything else makes
     colored mana. Your commander needs cmdr_pips colored mana, every other
@@ -271,7 +282,18 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
     it, so the basic you take is a random one. Give a random.Random here and
     the sim takes a random basic. Without it the sim takes the next basic in
     the library, as the earlier videos did (that slightly overstates what
-    thinning does to your next few draws)."""
+    thinning does to your next few draws).
+
+    MDFCs (added for bonus video 3) only matter if the deck has some
+    (build_deck(..., mdfcs=N)). When you have no other land to play, you play
+    an MDFC as a land while you have fewer than mdfc_land_until lands out.
+    You only cast one as a spell once your lands out plus the real lands in
+    your hand reach mdfc_land_until, so you don't spend a land drop you
+    still need. With several in hand, the one with the biggest spell side
+    becomes the land. mdfc_smart: a tapped MDFC is also a tapped land for
+    tap_policy, so the smart policy plays it as your land (keeping a basic
+    in hand) on a turn where that costs you no mana. Needs you to still want
+    lands (fewer than mdfc_land_until out)."""
     hand = list(hand)
     lib = list(lib)
     st = dict(pos=0, lands=0, rocks=0, dorks_ready=0, dorks_new=0, engines=0,
@@ -283,6 +305,8 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
                            "land_draws")}
     st["land_draws"] = 0
     st["thinned"] = 0
+    st["mdfc_land"] = 0
+    st["mdfc_spell"] = 0
 
     def draw(n):
         for _ in range(n):
@@ -314,12 +338,14 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
     def land_drop(kind=None):
         if st["played"]:
             return
+        asked = kind
         if kind is None:
             # Mid-turn (after drawing): the untapped land if you have one.
             kind = LAND if (LAND, 0) in hand or (FETCH, 0) in hand else TAPLAND
         if kind == LAND and (FETCH, 0) in hand:
             kind = FETCH                      # untapped too, and thins
         if (kind, 0) not in hand:
+            mdfc_drop(tapped_only=asked == TAPLAND)
             return
         hand.remove((kind, 0))
         st["played"] = True
@@ -331,6 +357,27 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
             st["cavail"] += 1
         else:
             st["tapped"] += 1
+
+    def mdfc_drop(tapped_only=False):
+        # No other land to play: an MDFC, if you still want lands.
+        if st["lands"] >= mdfc_land_until:
+            return
+        ms = [c for c in hand if c[0] in ((MDFC_T,) if tapped_only else MDFCS)]
+        if not ms:
+            return
+        c = max(ms, key=lambda c: (c[1], c[0] == MDFC))
+        hand.remove(c)
+        st["played"] = True
+        st["lands"] += 1
+        st["mdfc_land"] += 1
+        if c[0] == MDFC:
+            st["avail"] += 1
+            st["cavail"] += 1
+        else:
+            st["tapped"] += 1
+
+    def mdfc_castable():
+        return st["lands"] + count(hand, *LANDS) >= mdfc_land_until
 
     def pips(card):
         if not colors or card[0] in (SOL, ROCK):
@@ -395,7 +442,10 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         return False
 
     def castable_spells():
-        return [c for c in hand if c[0] in (SPELL, VALUE) and can_pay(c[1], pips(c))]
+        fits = [c for c in hand if c[0] in (SPELL, VALUE) and can_pay(c[1], pips(c))]
+        if any(c[0] in MDFCS for c in hand) and mdfc_castable():
+            fits += [c for c in hand if c[0] in MDFCS and can_pay(c[1], pips(c))]
+        return fits
 
     def try_draw_spell():
         # Cheapest one-shot draw that fits... unless a bigger one fits and
@@ -418,6 +468,7 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         pay(c)
         st["spent"] += c[1]
         st["cast"] += 1
+        st["mdfc_spell"] += c[0] in MDFCS
         if c[0] == VALUE:
             draw(1)
             land_drop()
@@ -462,7 +513,10 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
             main_phase()
             return st["spent"] + st["other"]
 
-        both = ((LAND, 0) in hand or (FETCH, 0) in hand) and (TAPLAND, 0) in hand
+        tap_option = (TAPLAND, 0) in hand or (
+            mdfc_smart and st["lands"] < mdfc_land_until
+            and any(c[0] == MDFC_T for c in hand))
+        both = ((LAND, 0) in hand or (FETCH, 0) in hand) and tap_option
         if not both or tap_policy == "untapped_first":
             run_turn(None)
         elif tap_policy == "tapped_first":
@@ -511,6 +565,8 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         out["cast"].append(st["cast"])
         out["land_draws"].append(st["land_draws"])
     out["thinned"] = st["thinned"]
+    out["mdfc_land"] = st["mdfc_land"]
+    out["mdfc_spell"] = st["mdfc_spell"]
     out["cmdr_turn"] = st["cmdr"] or turns + 1
     return out
 
