@@ -41,6 +41,10 @@ Upload the files in this folder (`index.html`, `privacy.html`, `style.css`, `app
 to any folder on any web host. Nothing runs on the server, so any host that serves plain
 files works. You can also open `index.html` straight from your computer.
 
+When you change any of the files, raise the `?v=` number in `index.html` and `privacy.html`
+(the `style.css`, `sim.js` and `app.js` links) and in `worker.js`, all to the same new number.
+That makes browsers fetch the new files instead of mixing old cached ones with new ones.
+
 ## What's not in it yet
 
 Colors, tapped lands and fetchlands, in both tabs. The missing color hand video needs colors, so
