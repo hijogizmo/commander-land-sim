@@ -39,20 +39,45 @@
 
   // ------------------------------------------------------------ deck inputs
 
+  // Color order matters to the sim: other ramp is the first color and card
+  // draw the last. This order puts green first and blue last when you have them.
+  var COLOR_ORDER = "GWRBU";
+  function orderColors(s) {
+    s = String(s || "").toUpperCase();
+    return COLOR_ORDER.split("").filter(function (c) { return s.indexOf(c) >= 0; }).join("");
+  }
   function readDeck(id) {
-    var el = deckEls[id], v = function (n) { return el.querySelector('[name="' + n + '"]').value.trim(); };
+    var el = deckEls[id], v = function (n) {
+      var i = el.querySelector('[name="' + n + '"]');
+      return i ? i.value.trim() : "0";   // the hand tab has no tapped or fetch boxes
+    };
     var avg = v("avg");
+    var colors = orderColors($$('[name="color"]', el).filter(function (c) { return c.checked; })
+      .map(function (c) { return c.value; }).join(""));
     return {
       lands: parseInt(v("lands"), 10), ramp: parseInt(v("ramp"), 10), draw: parseInt(v("draw"), 10),
       commander: parseInt(v("commander"), 10), avg: avg === "" ? null : parseFloat(avg),
+      tapped: parseInt(v("tapped"), 10), fetches: parseInt(v("fetches"), 10),
+      colors: colors, duals: colors.length > 1 ? parseInt(v("duals"), 10) : 0,
     };
   }
 
   function writeDeck(id, d) {
     var el = deckEls[id];
-    ["lands", "ramp", "draw", "commander", "avg"].forEach(function (k) {
-      if (d[k] != null && !isNaN(d[k])) el.querySelector('[name="' + k + '"]').value = d[k];
+    ["lands", "ramp", "draw", "commander", "avg", "tapped", "fetches", "duals"].forEach(function (k) {
+      var i = el.querySelector('[name="' + k + '"]');
+      if (i && d[k] != null && !isNaN(d[k])) i.value = d[k];
     });
+    if (d.colors != null) {
+      $$('[name="color"]', el).forEach(function (c) { c.checked = d.colors.indexOf(c.value) >= 0; });
+      syncDuals(id);
+    }
+  }
+
+  // "Lands that make all your colors" only means something with 2+ colors.
+  function syncDuals(id) {
+    var el = deckEls[id], n = $$('[name="color"]:checked', el).length;
+    $('[name="duals"]', el).disabled = n < 2 || (id === "B" && !compare.checked);
   }
 
   // Lowest and highest average the curve builder can reach for this deck.
@@ -72,6 +97,12 @@
     if (d.draw < 0 || d.draw > Sim.MAX_DRAW) return "card draw goes from 0 to " + Sim.MAX_DRAW;
     if (d.commander < 1 || d.commander > 12) return "commander's mana value should be 1 to 12";
     if (d.lands + d.ramp + d.draw > 90) return "lands, ramp and draw add up to more than 90 of your 99";
+    if ([d.tapped, d.fetches, d.duals].some(function (x) { return isNaN(x) || x < 0; }))
+      return "tapped lands, fetchlands and lands that make all your colors can't be negative";
+    if (d.duals + d.fetches > d.lands) return "you have more fetchlands and lands that make all your colors than lands";
+    if (d.tapped + d.fetches > d.lands) return "you have more tapped lands and fetchlands than lands";
+    if (d.colors.length > d.commander)
+      return "a commander with " + d.colors.length + " colors costs at least " + d.colors.length + " mana";
     if (d.avg != null) {
       if (isNaN(d.avg)) return "average mana value should be a number like 3.2";
       try { Sim.curveFor(d.avg, d.lands, Sim.rampMix(d.ramp), Sim.drawMix(d.draw)); }
@@ -100,8 +131,14 @@
   compare.addEventListener("change", function () {
     deckEls.B.hidden = !compare.checked;
     $$("input", deckEls.B).forEach(function (i) { i.disabled = !compare.checked; });
+    syncDuals("B");
   });
   $$("input", deckEls.B).forEach(function (i) { i.disabled = true; });
+  ["A", "B"].forEach(function (id) {
+    $$('[name="color"]', deckEls[id]).forEach(function (c) {
+      c.addEventListener("change", function () { syncDuals(id); });
+    });
+  });
   document.addEventListener("input", updateHints);
 
   // ------------------------------------------------------------ the hand
@@ -117,46 +154,82 @@
                    ["draw3", "Draw three (4)"]]],
     ["Other spells", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(function (mv) { return [String(mv), mv + "-mana spell"]; })],
   ];
+  // With colors on, lands are picked by color (LG is a Forest, LX makes
+  // all your colors) and two more kinds of card: one your lands can cast,
+  // one that needs a color they don't make (missing-color/missingcolor.py).
+  var BASIC = { W: "Plains", U: "Island", B: "Swamp", R: "Mountain", G: "Forest" };
+  var COLOR_EXTRA = [["LW", "Plains"], ["LU", "Island"], ["LB", "Swamp"], ["LR", "Mountain"], ["LG", "Forest"],
+                     ["LX", "Land, all your colors"], ["on", "Card you can cast"], ["off", "Card you can't cast"]];
   var LABEL = {};
   CARD_OPTIONS.forEach(function (g) { g[1].forEach(function (o) { LABEL[o[0]] = o[1]; }); });
+  COLOR_EXTRA.forEach(function (o) { LABEL[o[0]] = o[1]; });
+  function isLandTok(v) { return v === "L" || /^L[WUBRGX]$/.test(v); }
   var RAMP_SET = ["sol", "dork", "rock", "growth", "cultivate"];
   var DRAW_SET = ["cantrip", "draw2", "value", "engine", "draw3"];
   function kindClass(v) {
     if (v === "L") return "k-land";
-    if (v === "R") return "k-any";
+    if (isLandTok(v)) return "k-land c-" + v.charAt(1);
+    if (v === "R" || v === "on") return "k-any";
+    if (v === "off") return "k-any k-off";
     if (RAMP_SET.indexOf(v) >= 0) return "k-ramp";
     if (DRAW_SET.indexOf(v) >= 0) return "k-draw";
     return "k-spell";
   }
   function costOf(v) {
-    if (v === "L" || v === "R") return "";
+    if (isLandTok(v) || v === "R" || v === "on" || v === "off") return "";
     var m = /\((\d+)\)$/.exec(LABEL[v]);
     return m ? m[1] : v;
   }
 
   var hand = [];
-  var optionsHtml = CARD_OPTIONS.map(function (g) {
-    var opts = g[1].map(function (o) { return '<option value="' + o[0] + '">' + o[1] + "</option>"; }).join("");
-    return g[0] ? '<optgroup label="' + g[0] + '">' + opts + "</optgroup>" : opts;
-  }).join("");
+  function handColors() { return readDeck("H").colors; }
 
-  function setHand(lands, cards) {
+  // The choices on each card, for a deck with these colors ("" = none).
+  function optionsHtml(colors) {
+    var groups = CARD_OPTIONS;
+    if (colors) {
+      var lands = colors.split("").map(function (c) { return ["L" + c, BASIC[c]]; });
+      if (colors.length > 1) lands.push(["LX", LABEL.LX]);
+      groups = [["Lands", lands], ["", [["R", LABEL.R], ["on", LABEL.on], ["off", LABEL.off]]]].concat(CARD_OPTIONS.slice(1));
+    }
+    return groups.map(function (g) {
+      var opts = g[1].map(function (o) { return '<option value="' + o[0] + '">' + o[1] + "</option>"; }).join("");
+      return g[0] ? '<optgroup label="' + g[0] + '">' + opts + "</optgroup>" : opts;
+    }).join("");
+  }
+
+  // Make every card fit the deck's colors: a plain land becomes a basic of
+  // your first color, and so on.
+  function fitHand(colors) {
+    hand = hand.map(function (v) {
+      if (!colors) return isLandTok(v) ? "L" : v === "on" || v === "off" ? "R" : v;
+      if (isLandTok(v)) {
+        var c = v.charAt(1);
+        if (c === "X") return colors.length > 1 ? v : "L" + colors[0];
+        return c && colors.indexOf(c) >= 0 ? v : "L" + colors[0];
+      }
+      return v;
+    });
+  }
+
+  // slots: up to seven card values. Missing ones are random nonland cards.
+  function setHand(slots) {
     hand = [];
-    for (var i = 0; i < lands; i++) hand.push("L");
     // Only card values the page knows (they can come from a shared link).
-    cards.forEach(function (c) { if (hand.length < 7 && LABEL.hasOwnProperty(c)) hand.push(c); });
+    slots.forEach(function (c) { if (hand.length < 7 && LABEL.hasOwnProperty(c)) hand.push(c); });
     while (hand.length < 7) hand.push("R");
+    fitHand(handColors());
     drawHand();
   }
 
   function drawHand() {
-    var ol = $("#hand");
+    var ol = $("#hand"), opts = optionsHtml(handColors());
     ol.textContent = "";
     hand.forEach(function (v, i) {
       var li = document.createElement("li");
       li.className = "cardtile " + kindClass(v);
       li.innerHTML = '<span class="cost" aria-hidden="true"></span><span class="cname" aria-hidden="true"></span>' +
-        '<label><span class="sr"></span><select>' + optionsHtml + "</select></label>";
+        '<label><span class="sr"></span><select>' + opts + "</select></label>";
       $(".cost", li).textContent = costOf(v);
       $(".cname", li).textContent = LABEL[v].replace(/ \(\d+\)$/, "");
       $(".sr", li).textContent = "Card " + (i + 1);
@@ -164,7 +237,7 @@
       ol.appendChild(li);
     });
     $$("select", ol).forEach(function (s, i) { s.value = hand[i]; });
-    var lands = hand.filter(function (v) { return v === "L"; }).length;
+    var lands = hand.filter(isLandTok).length;
     var any = hand.filter(function (v) { return v === "R"; }).length;
     $("#handsum").textContent = lands + (lands === 1 ? " land" : " lands") + ", " +
       plural(7 - lands - any, "card", "cards") + " you picked, " + any + " random nonland " + (any === 1 ? "card." : "cards.");
@@ -179,17 +252,29 @@
     if (again) again.focus();
   });
 
+  $$('[name="color"]', deckEls.H).forEach(function (c) {
+    c.addEventListener("change", function () { syncDuals("H"); fitHand(handColors()); drawHand(); });
+  });
+
+  // Presets: data-lands is a count, or colors like "G,G,G" for a deck with
+  // data-colors. Presets without colors turn colors off, as in their videos.
   $$(".presets button").forEach(function (b) {
     b.addEventListener("click", function () {
-      var cards = b.getAttribute("data-cards");
-      setHand(parseInt(b.getAttribute("data-lands"), 10), cards ? cards.split(",") : []);
+      var cards = b.getAttribute("data-cards"), lands = b.getAttribute("data-lands");
+      var colors = b.getAttribute("data-colors") || "";
+      writeDeck("H", { colors: colors, duals: parseInt(b.getAttribute("data-duals") || "0", 10) });
+      var slots = /^\d+$/.test(lands) ? new Array(parseInt(lands, 10)).fill("L")
+                                       : lands.split(",").map(function (c) { return "L" + c; });
+      setHand(slots.concat(cards ? cards.split(",") : []));
     });
   });
 
   function handOpts() {
-    var lands = hand.filter(function (v) { return v === "L"; }).length;
-    var cards = hand.filter(function (v) { return v !== "L" && v !== "R"; });
-    return { handLands: lands, cards: cards };
+    var colors = handColors();
+    var lands = hand.filter(isLandTok);
+    var cards = hand.filter(function (v) { return !isLandTok(v) && v !== "R"; });
+    if (!colors) return { handLands: lands.length, cards: cards };
+    return { handColors: lands.map(function (v) { return v === "LX" ? colors : v.charAt(1); }), cards: cards };
   }
 
   // ------------------------------------------------------------ running
@@ -216,7 +301,7 @@
     }
     setTimeout(function () {
       try {
-        done(jobs.map(function (j) { return (j.kind === "hand" ? Sim.handTest : Sim.deckTest)(j.opts); }));
+        done(jobs.map(function (j) { return Sim.run(j); }));
       } catch (err) { fail(String(err.message || err)); }
     }, 30);
   }
@@ -281,10 +366,15 @@
   function simulateHand() {
     var form = $("#hform"), d = readDeck("H"), p = problem(d);
     if (p) return showError(form, p);
-    var h = handOpts();
-    if (h.handLands > d.lands) return showError(form, "your hand has more lands than your deck");
+    var h = handOpts(), handLands = h.handColors ? h.handColors.length : h.handLands;
+    if (handLands > d.lands) return showError(form, "your hand has more lands than your deck");
+    if (h.handColors) {
+      var nx = h.handColors.filter(function (c) { return c.length > 1; }).length;
+      if (nx > d.duals) return showError(form, "your hand has " + plural(nx, "land", "lands") +
+        " that make all your colors, but the deck has " + d.duals);
+    }
     var opts = Object.assign({}, d, h, { games: parseInt(hgamesSel.value, 10), seed: 1, alreadyMulled: mulled.checked });
-    start(form, [{ kind: "hand", opts: opts }], "Keep or mulligan?", function (results) {
+    start(form, [{ kind: h.handColors ? "colorhand" : "hand", opts: opts }], "Keep or mulligan?", function (results) {
       var r = results[0];
       last.hand = { kind: "hand", ids: ["K", "M"], opts: opts, raw: r,
                     results: [Object.assign({}, r.keep, deckInfo(r)), Object.assign({}, r.mulligan, deckInfo(r))] };
@@ -295,7 +385,7 @@
     });
   }
 
-  function deckInfo(r) { return { turns: Sim.TURNS, commander: r.commander }; }
+  function deckInfo(r) { return { turns: Sim.TURNS, commander: r.commander, colors: r.colors || "" }; }
 
   // ------------------------------------------------------------ results
 
@@ -314,6 +404,10 @@
     { label: "Hand empty after turn 12", key: "empty_t12", pct: true, better: -1 },
     { label: "Mana left unused, turns 1-12", key: "wasted_t1_t12", fmt: 1, better: -1 },
     { label: "Mulligans per game", key: "mulls", fmt: 2, better: -1 },
+    { label: "All your colors by turn 3", key: "colors_by_t3", pct: true, better: 1, colors: true },
+    { label: "All your colors by turn 4", key: "colors_by_t4", pct: true, better: 1, colors: true },
+    { label: "Cards you can't cast for lack of a color, turn 4", key: "color_stuck_t4", fmt: 2, better: -1, colors: true,
+      note: "in hand, average" },
   ];
   // five-lands/fivelands.py's table
   var HAND_ROWS = [
@@ -331,9 +425,15 @@
     { label: "Hand empty after turn 6", key: "empty_t6", pct: true, better: -1 },
     { label: "Hand empty after turn 8", key: "empty_t8", pct: true, better: -1 },
     { label: "Missed land drops, turns 1-6", key: "missed_t1_t6", fmt: 2, better: -1 },
+    { label: "All your colors by turn 3", key: "colors_by_t3", pct: true, better: 1, colors: true },
+    { label: "All your colors by turn 4", key: "colors_by_t4", pct: true, better: 1, colors: true },
+    { label: "All your colors by turn 6", key: "colors_by_t6", pct: true, better: 1, colors: true },
+    { label: "Cards you can't cast for lack of a color, turn 4", key: "color_stuck_t4", fmt: 2, better: -1, colors: true,
+      note: "in hand, average" },
   ];
 
   function fmt(row, v) {
+    if (v == null) return "n/a";
     return row.pct ? (v * 100).toFixed(1) + "%" : v.toFixed(row.fmt);
   }
 
@@ -346,7 +446,9 @@
     var html = "<thead><tr><th></th>" + ids.map(function (id) {
       return '<th scope="col"><span class="swatch" style="background:' + SERIES[id].color + '"></span> ' + SERIES[id].name + "</th>";
     }).join("") + (two ? '<th scope="col">' + diffHead + "</th>" : "") + "</tr></thead><tbody>";
+    var anyColors = rs.some(function (r) { return r.colors; });
     rows.forEach(function (row) {
+      if (row.colors && !anyColors) return;
       var sub = row.note ? row.note : "";
       if (row.curve) {
         var cmdrs = rs.map(function (r) { return r.commander; });
@@ -356,7 +458,8 @@
         (row.tip ? ' title="' + row.tip + '"' : "") + ">" + row.label +
         (sub ? ' <span class="note">(' + sub + ")</span>" : "") + "</th>";
       rs.forEach(function (r) { html += "<td>" + fmt(row, r[row.key]) + "</td>"; });
-      if (two) {
+      if (two && rs.some(function (r) { return r[row.key] == null; })) html += '<td class="same">n/a</td>';
+      else if (two) {
         var d = state.kind === "hand" ? rs[0][row.key] - rs[1][row.key] : rs[1][row.key] - rs[0][row.key];
         var shown = row.pct ? (d * 100).toFixed(1) : d.toFixed(row.fmt);
         var zero = Number(shown) === 0;
@@ -390,6 +493,13 @@
     lineChart($('[data-chart="spent"]', root), series(function (r) {
       var out = []; for (var t = 1; t <= r.turns; t++) out.push(r["spent_t" + t]); return out;
     }), { fmt: function (v) { return v.toFixed(1); } });
+    var colorFig = $('[data-chart="colors"]', root), withColors = rs.map(function (r, i) { return [r, ids[i]]; })
+      .filter(function (x) { return x[0].colors; });
+    colorFig.hidden = !withColors.length;
+    if (withColors.length) {
+      lineChart(colorFig, withColors.map(function (x) { return { id: x[1], values: x[0].colors_by_turn }; }),
+        { max: 1, pct: true, fmt: function (v) { return Math.round(v * 100) + "%"; } });
+    }
     turnTable($(".turntable", root), state);
   }
 
@@ -411,15 +521,31 @@
     var names = o.cards.map(function (c) {
       return /^\d+$/.test(c) ? "a " + c + "-mana spell" : LABEL[c].replace(/ \(\d+\)$/, "");
     });
-    var any = 7 - o.handLands - o.cards.length;
-    var parts = [plural(o.handLands, "land", "lands")].concat(names);
+    var nLands = o.handColors ? o.handColors.length : o.handLands;
+    var any = 7 - nLands - o.cards.length;
+    var landPart = [plural(o.handLands, "land", "lands")];
+    if (o.handColors) {
+      var counts = {};
+      o.handColors.forEach(function (c) { counts[c] = (counts[c] || 0) + 1; });
+      landPart = Object.keys(counts).map(function (c) {
+        var n = counts[c];
+        if (c.length > 1) return plural(n, "land that makes all your colors", "lands that make all your colors");
+        return n + " " + BASIC[c] + (n === 1 || c === "W" ? "" : "s");
+      });
+      if (!o.handColors.length) landPart = ["no lands"];
+    }
+    var parts = landPart.concat(names);
     if (any) parts.push(plural(any, "random nonland card", "random nonland cards"));
     return parts.join(", ") + "." + (o.alreadyMulled ? " Free mulligan already used." : "");
   }
 
+  function colorText(colors, duals) {
+    return colors ? "Colors " + colors + (colors.length > 1 ? ", " + plural(duals, "land makes", "lands make") + " all of them" : "") : "";
+  }
+
   function describeDeckShort(o, r) {
     return o.lands + " lands, " + o.ramp + " ramp, " + o.draw + " draw, average mana value " +
-      r.deck_avg.toFixed(2) + ", commander " + o.commander + ".";
+      r.deck_avg.toFixed(2) + ", commander " + o.commander + "." + (o.colors ? " " + colorText(o.colors, o.duals) + "." : "");
   }
 
   function describe(r) {
@@ -437,17 +563,30 @@
     if (r.cantrip) dr.push(plural(r.cantrip, "cantrip", "cantrips"));
     var curve = r.curve.split(" ").filter(function (p) { return !/:0$/.test(p); })
       .map(function (p) { var x = p.split(":"); return x[1] + "×" + (x[0] === "8" ? "8+" : x[0]); }).join(", ");
-    return r.lands + " lands. Ramp: " + (parts.join(", ") || "none") + ". Draw: " + (dr.join(", ") || "none") +
+    var landBits = [];
+    if (r.tapped) landBits.push(r.tapped + " enter tapped");
+    if (r.fetches) landBits.push(plural(r.fetches, "fetchland", "fetchlands"));
+    return r.lands + " lands" + (landBits.length ? " (" + landBits.join(", ") + ")" : "") +
+      (r.colors ? ". " + colorText(r.colors, r.duals) : "") + ". Ramp: " + (parts.join(", ") || "none") + ". Draw: " + (dr.join(", ") || "none") +
       ". Other spells by mana value: " + curve + ". Average mana value " + r.avg.toFixed(2) +
       ", commander " + r.commander + ".";
   }
 
   function deckCli(d) {
-    return "python3 curve/curve.py deck --lands " + d.lands + " --ramp " + d.ramp + " --draw " + d.draw +
-      " --commander " + d.commander + (d.avg != null ? " --avg " + d.avg : "") + " --games " + d.games;
+    return "python3 web/websim.py deck --lands " + d.lands + " --ramp " + d.ramp + " --draw " + d.draw +
+      " --commander " + d.commander + (d.avg != null ? " --avg " + d.avg : "") +
+      (d.tapped ? " --tapped " + d.tapped : "") + (d.fetches ? " --fetches " + d.fetches : "") +
+      (d.colors ? " --colors " + d.colors + (d.duals ? " --duals " + d.duals : "") : "") + " --games " + d.games;
   }
 
   function handCli(o) {
+    if (o.handColors) {
+      return "python3 missing-color/missingcolor.py hand --lands " + o.handColors.join(" ") +
+        (o.cards.length ? " --cards " + o.cards.join(" ") : "") +
+        (o.alreadyMulled ? " --already-mulled" : "") + " --colors " + o.colors + " --duals " + o.duals +
+        " --deck-lands " + o.lands + " --ramp " + o.ramp + " --draw " + o.draw + " --commander " + o.commander +
+        (o.avg != null ? " --avg " + o.avg : "") + " --games " + o.games;
+    }
     return "python3 five-lands/fivelands.py hand --lands " + o.handLands +
       (o.cards.length ? " --cards " + o.cards.join(" ") : "") +
       (o.alreadyMulled ? " --already-mulled" : "") +
@@ -462,6 +601,9 @@
                 ["Commander out", function (r, t) { return (r.cmdr_by_turn[t] * 100).toFixed(1) + "%"; }],
                 ["Spent so far", function (r, t) { return r["spent_t" + (t + 1)].toFixed(1); }],
                 ["Cards in hand", function (r, t) { return r["gas_t" + (t + 1)].toFixed(2); }]];
+    if (rs.some(function (r) { return r.colors; })) {
+      cols.push(["All colors", function (r, t) { return r.colors ? (r.colors_by_turn[t] * 100).toFixed(1) + "%" : "n/a"; }]);
+    }
     var h = "<thead><tr><th>Turn</th>";
     cols.forEach(function (c) {
       state.ids.forEach(function (id) { h += "<th>" + c[0] + (two ? " (" + SERIES[id].short + ")" : "") + "</th>"; });
@@ -563,14 +705,23 @@
   });
 
   // ------------------------------------------------------------ share links
-  // Deck: ?a=lands,ramp,draw,commander,avg&b=...&g=games
-  // Hand: ?h=L,L,L,sol,3,R,R&d=lands,ramp,draw,commander,avg&m=1&g=games#hand
+  // Deck: ?a=lands,ramp,draw,commander,avg,tapped,fetches,colors,duals&b=...&g=games
+  //       (the last four can be left off: older links have five)
+  // Hand: ?h=L,L,L,sol,3,R,R&d=(as a deck)&m=1&g=games#hand
+  //       with colors, lands are LG (Forest), LU (Island), LX (all colors)...
 
-  function pack(d) { return [d.lands, d.ramp, d.draw, d.commander, d.avg == null ? "" : d.avg].join(","); }
+  function pack(d) {
+    var p = [d.lands, d.ramp, d.draw, d.commander, d.avg == null ? "" : d.avg];
+    if (d.tapped || d.fetches || d.colors) p.push(d.tapped || 0, d.fetches || 0, d.colors, d.duals || 0);
+    return p.join(",");
+  }
   function unpack(s) {
     var p = String(s).split(",");
+    var colors = orderColors(p[7]);
     return { lands: parseInt(p[0], 10), ramp: parseInt(p[1], 10), draw: parseInt(p[2], 10),
-             commander: parseInt(p[3], 10), avg: p[4] ? parseFloat(p[4]) : null };
+             commander: parseInt(p[3], 10), avg: p[4] ? parseFloat(p[4]) : null,
+             tapped: parseInt(p[5] || "0", 10), fetches: parseInt(p[6] || "0", 10),
+             colors: colors, duals: parseInt(p[8] || "0", 10) };
   }
   function deckQuery() {
     return "?a=" + pack(readDeck("A")) + (compare.checked ? "&b=" + pack(readDeck("B")) : "") + "&g=" + gamesSel.value;
@@ -600,12 +751,12 @@
   }
 
   var q = new URLSearchParams(location.search);
-  setHand(3, []);
+  setHand(["L", "L", "L"]);
   if (q.get("h")) {
-    var slots = q.get("h").split(",").filter(function (v) { return LABEL.hasOwnProperty(v); }).slice(0, 7);
-    var lands = slots.filter(function (v) { return v === "L"; }).length;
-    setHand(lands, slots.filter(function (v) { return v !== "L" && v !== "R"; }));
     if (q.get("d")) writeDeck("H", unpack(q.get("d")));
+    var slots = q.get("h").split(",").filter(function (v) { return LABEL.hasOwnProperty(v); }).slice(0, 7);
+    // lands first, as the Python deals them
+    setHand(slots.filter(isLandTok).concat(slots.filter(function (v) { return !isLandTok(v) && v !== "R"; })));
     mulled.checked = q.get("m") === "1";
     if (q.get("g")) selectGames(hgamesSel, q.get("g"));
     updateHints();
