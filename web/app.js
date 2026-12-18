@@ -1,16 +1,43 @@
-/* The page: reads the form, runs the sim (in a Web Worker when it can),
-   draws the table and charts. No libraries, no network calls. */
+/* The page: reads the forms, runs the sim (in a Web Worker when it can),
+   draws the tables and charts. No libraries, no network calls. */
 (function () {
   "use strict";
   var Sim = window.CommanderSim;
-  var COLORS = { A: "#338ced", B: "#e76624" };
-  var NAMES = { A: "Your deck", B: "Second deck" };
   var $ = function (s, el) { return (el || document).querySelector(s); };
-  var form = $("#form"), compare = $("#compare"), gamesSel = $("#games");
-  var deckEls = { A: $('fieldset[data-deck="A"]'), B: $('fieldset[data-deck="B"]') };
-  var last = null;   // last results, for redraw on resize
+  var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
 
-  // ------------------------------------------------------------ form
+  // Series: the two decks in deck mode, keep and mulligan in hand mode.
+  var SERIES = {
+    A: { name: "Your deck", short: "yours", color: "#338ced" },
+    B: { name: "Second deck", short: "second", color: "#e76624" },
+    K: { name: "Keep", short: "keep", color: "#338ced" },
+    M: { name: "Mulligan", short: "mulligan", color: "#e76624" },
+  };
+  var deckEls = {
+    A: $('fieldset[data-deck="A"]'), B: $('fieldset[data-deck="B"]'), H: $('fieldset[data-deck="H"]'),
+  };
+  var compare = $("#compare"), gamesSel = $("#games"), hgamesSel = $("#hgames"), mulled = $("#mulled");
+  var last = { deck: null, hand: null };   // last results, for redraw on resize
+
+  // ------------------------------------------------------------ tabs
+
+  var mode = "deck";
+  function setMode(m) {
+    mode = m;
+    ["deck", "hand"].forEach(function (x) {
+      $("#tab-" + x).setAttribute("aria-selected", String(x === m));
+      $("#mode-" + x).hidden = x !== m;
+    });
+    var r = last[m];
+    if (r) render(r);   // charts drawn while hidden have no width
+  }
+  $("#tab-deck").addEventListener("click", function () { setMode("deck"); setHash(""); });
+  $("#tab-hand").addEventListener("click", function () { setMode("hand"); setHash("hand"); });
+  function setHash(h) {
+    try { history.replaceState(null, "", location.pathname + location.search + (h ? "#" + h : "")); } catch (e) { /* ignore */ }
+  }
+
+  // ------------------------------------------------------------ deck inputs
 
   function readDeck(id) {
     var el = deckEls[id], v = function (n) { return el.querySelector('[name="' + n + '"]').value.trim(); };
@@ -26,6 +53,16 @@
     ["lands", "ramp", "draw", "commander", "avg"].forEach(function (k) {
       if (d[k] != null && !isNaN(d[k])) el.querySelector('[name="' + k + '"]').value = d[k];
     });
+  }
+
+  // Lowest and highest average the curve builder can reach for this deck.
+  function avgRange(d) {
+    var ok = [];
+    for (var i = 100; i <= 800; i += 5) {
+      try { Sim.curveFor(i / 100, d.lands, Sim.rampMix(d.ramp), Sim.drawMix(d.draw)); ok.push(i / 100); }
+      catch (e) { /* out of reach */ }
+    }
+    return ok.length ? [ok[0], ok[ok.length - 1]] : [0, 0];
   }
 
   function problem(d) {
@@ -47,18 +84,8 @@
     return null;
   }
 
-  // Lowest and highest average the curve builder can reach for this deck.
-  function avgRange(d) {
-    var ok = [];
-    for (var i = 100; i <= 800; i += 5) {
-      try { Sim.curveFor(i / 100, d.lands, Sim.rampMix(d.ramp), Sim.drawMix(d.draw)); ok.push(i / 100); }
-      catch (e) { /* out of reach */ }
-    }
-    return ok.length ? [ok[0], ok[ok.length - 1]] : [0, 0];
-  }
-
   function updateHints() {
-    ["A", "B"].forEach(function (id) {
+    Object.keys(deckEls).forEach(function (id) {
       var d = readDeck(id), hint = deckEls[id].querySelector('[data-hint="avg"]');
       if ([d.lands, d.ramp, d.draw].some(isNaN) || d.lands + d.ramp + d.draw > 90 ||
           d.ramp > Sim.MAX_RAMP || d.draw > Sim.MAX_DRAW || d.ramp < 0 || d.draw < 0) {
@@ -72,17 +99,97 @@
 
   compare.addEventListener("change", function () {
     deckEls.B.hidden = !compare.checked;
-    deckEls.B.querySelectorAll("input").forEach(function (i) { i.disabled = !compare.checked; });
+    $$("input", deckEls.B).forEach(function (i) { i.disabled = !compare.checked; });
   });
-  deckEls.B.querySelectorAll("input").forEach(function (i) { i.disabled = true; });
-  form.addEventListener("input", updateHints);
+  $$("input", deckEls.B).forEach(function (i) { i.disabled = true; });
+  document.addEventListener("input", updateHints);
+
+  // ------------------------------------------------------------ the hand
+
+  // Slot values: L land, R any nonland card, a mana value for a spell, or a
+  // card name the Python code knows (sol, rock, draw2...).
+  var CARD_OPTIONS = [
+    ["", [["L", "Land"], ["R", "Any nonland card"]]],
+    ["Ramp", [["sol", "Sol Ring (1)"], ["dork", "Mana dork (1)"], ["rock", "Mana rock (2)"],
+              ["growth", "Rampant Growth (2)"], ["cultivate", "Cultivate (3)"]]],
+    ["Card draw", [["cantrip", "Cantrip, draw 1 (1)"], ["draw2", "Draw two (2)"],
+                   ["value", "Creature that draws (2)"], ["engine", "Draw engine (3)"],
+                   ["draw3", "Draw three (4)"]]],
+    ["Other spells", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(function (mv) { return [String(mv), mv + "-mana spell"]; })],
+  ];
+  var LABEL = {};
+  CARD_OPTIONS.forEach(function (g) { g[1].forEach(function (o) { LABEL[o[0]] = o[1]; }); });
+  var RAMP_SET = ["sol", "dork", "rock", "growth", "cultivate"];
+  var DRAW_SET = ["cantrip", "draw2", "value", "engine", "draw3"];
+  function kindClass(v) {
+    if (v === "L") return "k-land";
+    if (v === "R") return "k-any";
+    if (RAMP_SET.indexOf(v) >= 0) return "k-ramp";
+    if (DRAW_SET.indexOf(v) >= 0) return "k-draw";
+    return "k-spell";
+  }
+  function costOf(v) {
+    if (v === "L" || v === "R") return "";
+    var m = /\((\d+)\)$/.exec(LABEL[v]);
+    return m ? m[1] : v;
+  }
+
+  var hand = [];
+  var optionsHtml = CARD_OPTIONS.map(function (g) {
+    var opts = g[1].map(function (o) { return '<option value="' + o[0] + '">' + o[1] + "</option>"; }).join("");
+    return g[0] ? '<optgroup label="' + g[0] + '">' + opts + "</optgroup>" : opts;
+  }).join("");
+
+  function setHand(lands, cards) {
+    hand = [];
+    for (var i = 0; i < lands; i++) hand.push("L");
+    cards.forEach(function (c) { if (hand.length < 7) hand.push(c); });
+    while (hand.length < 7) hand.push("R");
+    drawHand();
+  }
+
+  function drawHand() {
+    var ol = $("#hand");
+    ol.innerHTML = hand.map(function (v, i) {
+      return '<li class="cardtile ' + kindClass(v) + '"><span class="cost" aria-hidden="true">' + costOf(v) +
+        '</span><span class="cname" aria-hidden="true">' + LABEL[v].replace(/ \(\d+\)$/, "") + '</span><label><span class="sr">Card ' + (i + 1) + '</span><select data-slot="' + i + '">' + optionsHtml +
+        "</select></label></li>";
+    }).join("");
+    $$("select", ol).forEach(function (s, i) { s.value = hand[i]; });
+    var lands = hand.filter(function (v) { return v === "L"; }).length;
+    var any = hand.filter(function (v) { return v === "R"; }).length;
+    $("#handsum").textContent = lands + (lands === 1 ? " land" : " lands") + ", " +
+      plural(7 - lands - any, "card", "cards") + " you picked, " + any + " random nonland " + (any === 1 ? "card." : "cards.");
+  }
+
+  $("#hand").addEventListener("change", function (e) {
+    var i = e.target.getAttribute("data-slot");
+    if (i == null) return;
+    hand[+i] = e.target.value;
+    drawHand();
+    var again = $('select[data-slot="' + i + '"]');
+    if (again) again.focus();
+  });
+
+  $$(".presets button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var cards = b.getAttribute("data-cards");
+      setHand(parseInt(b.getAttribute("data-lands"), 10), cards ? cards.split(",") : []);
+    });
+  });
+
+  function handOpts() {
+    var lands = hand.filter(function (v) { return v === "L"; }).length;
+    var cards = hand.filter(function (v) { return v !== "L" && v !== "R"; });
+    return { handLands: lands, cards: cards };
+  }
 
   // ------------------------------------------------------------ running
 
   var worker = null;
   try { worker = new Worker("worker.js"); } catch (e) { worker = null; }
 
-  function run(decks, done, progress, fail) {
+  function run(jobs, done, progress, fail) {
     if (worker) {
       worker.onmessage = function (e) {
         if (e.data.progress != null) progress(e.data.progress);
@@ -92,68 +199,105 @@
       worker.onerror = function () {
         // Some browsers block workers on pages opened straight from disk.
         worker = null;
-        run(decks, done, progress, fail);
+        run(jobs, done, progress, fail);
       };
-      worker.postMessage({ decks: decks });
+      worker.postMessage({ jobs: jobs });
       return;
     }
     setTimeout(function () {
-      try { done(decks.map(function (d) { return Sim.deckTest(d); })); }
-      catch (err) { fail(String(err.message || err)); }
+      try {
+        done(jobs.map(function (j) { return (j.kind === "hand" ? Sim.handTest : Sim.deckTest)(j.opts); }));
+      } catch (err) { fail(String(err.message || err)); }
     }, 30);
   }
 
-  form.addEventListener("submit", function (e) {
-    e.preventDefault();
-    simulate();
-  });
-
-  function simulate() {
-    var ids = compare.checked ? ["A", "B"] : ["A"];
-    var games = parseInt(gamesSel.value, 10);
-    var err = $("#error"), decks = [];
-    for (var i = 0; i < ids.length; i++) {
-      var d = readDeck(ids[i]), p = problem(d);
-      if (p) {
-        err.textContent = (ids.length > 1 ? NAMES[ids[i]] + ": " : "") + p.charAt(0).toUpperCase() + p.slice(1) + ".";
-        err.hidden = false;
-        return;
-      }
-      d.games = games; d.seed = 1;
-      decks.push(d);
-    }
+  function start(form, jobs, label, onDone) {
+    var go = $(".go", form), bar = $(".progress", form), err = $(".error", form);
     err.hidden = true;
-    var go = $("#go"), bar = $("#progress");
     go.disabled = true; go.textContent = "Simulating...";
     bar.hidden = false; bar.firstElementChild.style.width = "0%";
-    run(decks, function (results) {
-      go.disabled = false; go.textContent = "Simulate";
+    run(jobs, function (results) {
+      go.disabled = false; go.textContent = label;
       bar.hidden = true;
-      last = { ids: ids, decks: decks, results: results };
-      $("#results").hidden = false;     // before drawing, so charts can measure their width
-      render(last);
-      try { history.replaceState(null, "", shareUrl()); } catch (e) { /* some embeds block it */ }
-      $("#results").scrollIntoView({ behavior: "smooth", block: "start" });
+      onDone(results);
     }, function (p) {
       bar.firstElementChild.style.width = Math.round(p * 100) + "%";
     }, function (msg) {
-      go.disabled = false; go.textContent = "Simulate"; bar.hidden = true;
+      go.disabled = false; go.textContent = label; bar.hidden = true;
       err.textContent = "Something went wrong: " + msg; err.hidden = false;
     });
   }
 
+  function showError(form, msg) {
+    var err = $(".error", form);
+    err.textContent = msg.charAt(0).toUpperCase() + msg.slice(1) + ".";
+    err.hidden = false;
+  }
+
+  function reveal(id) {
+    var sec = $(id);
+    sec.hidden = false;
+    sec.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  $("#form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    simulateDeck();
+  });
+
+  function simulateDeck() {
+    var form = $("#form"), ids = compare.checked ? ["A", "B"] : ["A"];
+    var games = parseInt(gamesSel.value, 10), decks = [];
+    for (var i = 0; i < ids.length; i++) {
+      var d = readDeck(ids[i]), p = problem(d);
+      if (p) return showError(form, (ids.length > 1 ? SERIES[ids[i]].name + ": " : "") + p);
+      d.games = games; d.seed = 1;
+      decks.push(d);
+    }
+    start(form, decks.map(function (d) { return { kind: "deck", opts: d }; }), "Simulate", function (results) {
+      last.deck = { kind: "deck", ids: ids, decks: decks, results: results };
+      $("#results").hidden = false;     // before drawing, so charts can measure their width
+      render(last.deck);
+      setQuery(deckQuery());
+      reveal("#results");
+    });
+  }
+
+  $("#hform").addEventListener("submit", function (e) {
+    e.preventDefault();
+    simulateHand();
+  });
+
+  function simulateHand() {
+    var form = $("#hform"), d = readDeck("H"), p = problem(d);
+    if (p) return showError(form, p);
+    var h = handOpts();
+    if (h.handLands > d.lands) return showError(form, "your hand has more lands than your deck");
+    var opts = Object.assign({}, d, h, { games: parseInt(hgamesSel.value, 10), seed: 1, alreadyMulled: mulled.checked });
+    start(form, [{ kind: "hand", opts: opts }], "Keep or mulligan?", function (results) {
+      var r = results[0];
+      last.hand = { kind: "hand", ids: ["K", "M"], opts: opts, raw: r,
+                    results: [Object.assign({}, r.keep, deckInfo(r)), Object.assign({}, r.mulligan, deckInfo(r))] };
+      $("#hresults").hidden = false;
+      render(last.hand);
+      setQuery(handQuery());
+      reveal("#hresults");
+    });
+  }
+
+  function deckInfo(r) { return { turns: Sim.TURNS, commander: r.commander }; }
+
   // ------------------------------------------------------------ results
 
-  var ROWS = [
+  var DECK_ROWS = [
     { label: "Commander cast on turn (average)", key: "cmdr_turn", fmt: 2, better: -1,
       tip: "Games where it never comes down count as turn 13." },
-    { label: "Commander out on curve", key: "cmdr_on_time", pct: true, better: 1,
-      sub: function (r) { return "by turn " + r.commander; } },
+    { label: "Commander out on curve", key: "cmdr_on_time", pct: true, better: 1, curve: true },
     { label: "Mana spent on real spells, turns 1-6", key: "spent_t1_t6", fmt: 1, better: 1 },
     { label: "Mana spent on real spells, turns 1-8", key: "spent_t1_t8", fmt: 1, better: 1 },
     { label: "Mana spent on real spells, turns 1-10", key: "spent_t1_t10", fmt: 1, better: 1 },
     { label: "Spells cast, turns 1-8", key: "cast_t1_t8", fmt: 1, better: 1,
-      sub: function () { return "not counting your commander, ramp and draw"; } },
+      note: "not counting your commander, ramp and draw" },
     { label: "No spell cast in turns 1-4", key: "no_spell_t1_t4", pct: true, better: -1 },
     { label: "Missed land drops, turns 1-6", key: "missed_t1_t6", fmt: 2, better: -1 },
     { label: "Cards drawn, turns 1-12", key: "drawn_t1_t12", fmt: 1, better: 1 },
@@ -161,59 +305,112 @@
     { label: "Mana left unused, turns 1-12", key: "wasted_t1_t12", fmt: 1, better: -1 },
     { label: "Mulligans per game", key: "mulls", fmt: 2, better: -1 },
   ];
+  // five-lands/fivelands.py's table
+  var HAND_ROWS = [
+    { label: "Commander cast on turn (average)", key: "cmdr_turn", fmt: 2, better: -1,
+      tip: "Games where it never comes down count as turn 13." },
+    { label: "Commander out on curve", key: "cmdr_on_time", pct: true, better: 1, curve: true },
+    { label: "Mana spent on real spells, turns 1-4", key: "spent_t1_t4", fmt: 1, better: 1 },
+    { label: "Mana spent on real spells, turns 1-6", key: "spent_t1_t6", fmt: 1, better: 1 },
+    { label: "Mana spent on real spells, turns 1-8", key: "spent_t1_t8", fmt: 1, better: 1, key8: true },
+    { label: "Mana spent on real spells, turns 1-10", key: "spent_t1_t10", fmt: 1, better: 1 },
+    { label: "Mana spent on real spells, turns 1-12", key: "spent_t1_t12", fmt: 1, better: 1 },
+    { label: "Spells cast, turns 1-8", key: "cast_t1_t8", fmt: 1, better: 1,
+      note: "not counting your commander, ramp and draw" },
+    { label: "Turns 2-8 with nothing cast", key: "idle_t2_t8", fmt: 2, better: -1 },
+    { label: "Hand empty after turn 6", key: "empty_t6", pct: true, better: -1 },
+    { label: "Hand empty after turn 8", key: "empty_t8", pct: true, better: -1 },
+    { label: "Missed land drops, turns 1-6", key: "missed_t1_t6", fmt: 2, better: -1 },
+  ];
 
   function fmt(row, v) {
     return row.pct ? (v * 100).toFixed(1) + "%" : v.toFixed(row.fmt);
   }
 
-  function esc(s) {
-    return String(s).replace(/[&<>"]/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
-    });
-  }
-
   function render(state) {
-    var rs = state.results, two = rs.length > 1;
-    var html = "<thead><tr><th></th>" + state.ids.map(function (id) {
-      return '<th scope="col"><span class="swatch ' + id.toLowerCase() + '"></span> ' + NAMES[id] + "</th>";
-    }).join("") + (two ? '<th scope="col">Difference</th>' : "") + "</tr></thead><tbody>";
-    ROWS.forEach(function (row) {
-      var sub = row.sub && !two ? ' <span class="note">(' + row.sub(rs[0]) + ")</span>" :
-                row.sub && row.key !== "cmdr_on_time" ? ' <span class="note">(' + row.sub(rs[0]) + ")</span>" : "";
-      if (row.key === "cmdr_on_time" && two) sub = ' <span class="note">(by the turn that matches its mana value)</span>';
-      html += '<tr><th scope="row"' + (row.tip ? ' title="' + esc(row.tip) + '"' : "") + ">" + row.label + sub + "</th>";
+    var root = state.kind === "hand" ? $("#hresults") : $("#results");
+    var rs = state.results, two = rs.length > 1, ids = state.ids;
+    var rows = state.kind === "hand" ? HAND_ROWS : DECK_ROWS;
+    // Deck mode: second minus first. Hand mode: keep minus mulligan.
+    var diffHead = state.kind === "hand" ? "Keeping" : "Difference";
+    var html = "<thead><tr><th></th>" + ids.map(function (id) {
+      return '<th scope="col"><span class="swatch" style="background:' + SERIES[id].color + '"></span> ' + SERIES[id].name + "</th>";
+    }).join("") + (two ? '<th scope="col">' + diffHead + "</th>" : "") + "</tr></thead><tbody>";
+    rows.forEach(function (row) {
+      var sub = row.note ? row.note : "";
+      if (row.curve) {
+        var cmdrs = rs.map(function (r) { return r.commander; });
+        sub = cmdrs[0] === cmdrs[cmdrs.length - 1] ? "by turn " + cmdrs[0] : "by the turn that matches its mana value";
+      }
+      html += '<tr' + (row.key8 && state.kind === "hand" ? ' class="key"' : "") + '><th scope="row"' +
+        (row.tip ? ' title="' + row.tip + '"' : "") + ">" + row.label +
+        (sub ? ' <span class="note">(' + sub + ")</span>" : "") + "</th>";
       rs.forEach(function (r) { html += "<td>" + fmt(row, r[row.key]) + "</td>"; });
       if (two) {
-        var d = rs[1][row.key] - rs[0][row.key];
+        var d = state.kind === "hand" ? rs[0][row.key] - rs[1][row.key] : rs[1][row.key] - rs[0][row.key];
         var shown = row.pct ? (d * 100).toFixed(1) : d.toFixed(row.fmt);
         var zero = Number(shown) === 0;
-        var cls = zero ? "same" : (d * row.better > 0 ? "better" : "worse");
-        var word = zero ? "" : (d * row.better > 0 ? " better" : " worse");
-        html += '<td class="' + cls + '">' + (zero ? "same" : (d > 0 ? "+" : "") + shown + (row.pct ? " pts" : "") + word) + "</td>";
+        var good = d * row.better > 0;
+        html += '<td class="' + (zero ? "same" : good ? "better" : "worse") + '">' +
+          (zero ? "same" : (d > 0 ? "+" : "") + shown + (row.pct ? " pts" : "") + (good ? " better" : " worse")) + "</td>";
       }
       html += "</tr>";
     });
-    $("#stats").innerHTML = html + "</tbody>";
+    $(".stats", root).innerHTML = html + "</tbody>";
 
-    $("#decknote").innerHTML = rs.map(function (r, i) {
-      return (two ? "<b>" + NAMES[state.ids[i]] + ":</b> " : "") + describe(r);
-    }).join("<br>") + "<br>" + rs[0].games.toLocaleString("en-US") + " games per deck.";
+    if (state.kind === "hand") {
+      renderVerdict(state);
+      $(".decknote", root).innerHTML = "Hand: " + describeHand(state.opts) + "<br>Deck: " + describeDeckShort(state.opts, state.raw) +
+        "<br>" + state.raw.games.toLocaleString("en-US") + " games each way. \"Keeping\" is keep minus mulligan.";
+      $(".cmdline", root).textContent = handCli(state.opts);
+    } else {
+      $(".decknote", root).innerHTML = rs.map(function (r, i) {
+        return (two ? "<b>" + SERIES[ids[i]].name + ":</b> " : "") + describe(r);
+      }).join("<br>") + "<br>" + rs[0].games.toLocaleString("en-US") + " games per deck.";
+      $(".cmdline", root).textContent = state.decks.map(deckCli).join("\n");
+    }
 
     var series = function (fn) {
-      return rs.map(function (r, i) { return { id: state.ids[i], values: fn(r) }; });
+      return rs.map(function (r, i) { return { id: ids[i], values: fn(r) }; });
     };
-    lineChart($("#chart-mana"), series(function (r) { return r.mana_by_turn; }), { fmt: function (v) { return v.toFixed(1); } });
-    lineChart($("#chart-cmdr"), series(function (r) { return r.cmdr_by_turn; }),
+    lineChart($('[data-chart="mana"]', root), series(function (r) { return r.mana_by_turn; }),
+      { fmt: function (v) { return v.toFixed(1); } });
+    lineChart($('[data-chart="cmdr"]', root), series(function (r) { return r.cmdr_by_turn; }),
       { max: 1, pct: true, fmt: function (v) { return Math.round(v * 100) + "%"; } });
-    lineChart($("#chart-spent"), series(function (r) {
+    lineChart($('[data-chart="spent"]', root), series(function (r) {
       var out = []; for (var t = 1; t <= r.turns; t++) out.push(r["spent_t" + t]); return out;
     }), { fmt: function (v) { return v.toFixed(1); } });
+    turnTable($(".turntable", root), state);
+  }
 
-    turnTable(state);
-    $("#cmdline").textContent = rs.map(function (r, i) { return cli(state.decks[i]); }).join("\n");
+  function renderVerdict(state) {
+    var k = state.results[0].spent_t1_t8, m = state.results[1].spent_t1_t8, d = k - m;
+    var call = d > 0.3 ? "Keep" : d < -0.3 ? "Mulligan" : "Coin flip";
+    var why = d > 0.3 ? "Keeping gets you " + d.toFixed(1) + " more mana on real spells by turn 8"
+            : d < -0.3 ? "A mulligan gets you " + (-d).toFixed(1) + " more mana on real spells by turn 8"
+            : "Both come out within " + Math.max(0.1, Math.abs(d)).toFixed(1) + " mana on real spells by turn 8";
+    var v = $("#verdict");
+    v.className = "verdict v-" + call.toLowerCase().replace(" ", "");
+    v.innerHTML = "<b>" + call + "</b><span>" + why + " (" + k.toFixed(1) + " if you keep, " + m.toFixed(1) +
+      " if you mulligan" + (state.opts.alreadyMulled ? " to six" : "") + ").</span>";
   }
 
   function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+
+  function describeHand(o) {
+    var names = o.cards.map(function (c) {
+      return /^\d+$/.test(c) ? "a " + c + "-mana spell" : LABEL[c].replace(/ \(\d+\)$/, "");
+    });
+    var any = 7 - o.handLands - o.cards.length;
+    var parts = [plural(o.handLands, "land", "lands")].concat(names);
+    if (any) parts.push(plural(any, "random nonland card", "random nonland cards"));
+    return parts.join(", ") + "." + (o.alreadyMulled ? " Free mulligan already used." : "");
+  }
+
+  function describeDeckShort(o, r) {
+    return o.lands + " lands, " + o.ramp + " ramp, " + o.draw + " draw, average mana value " +
+      r.deck_avg.toFixed(2) + ", commander " + o.commander + ".";
+  }
 
   function describe(r) {
     var rm = r.ramp_mix, parts = [];
@@ -235,12 +432,20 @@
       ", commander " + r.commander + ".";
   }
 
-  function cli(d) {
+  function deckCli(d) {
     return "python3 curve/curve.py deck --lands " + d.lands + " --ramp " + d.ramp + " --draw " + d.draw +
       " --commander " + d.commander + (d.avg != null ? " --avg " + d.avg : "") + " --games " + d.games;
   }
 
-  function turnTable(state) {
+  function handCli(o) {
+    return "python3 five-lands/fivelands.py hand --lands " + o.handLands +
+      (o.cards.length ? " --cards " + o.cards.join(" ") : "") +
+      (o.alreadyMulled ? " --already-mulled" : "") +
+      " --deck-lands " + o.lands + " --ramp " + o.ramp + " --draw " + o.draw + " --commander " + o.commander +
+      (o.avg != null ? " --avg " + o.avg : "") + " --games " + o.games;
+  }
+
+  function turnTable(table, state) {
     var rs = state.results, two = rs.length > 1;
     var cols = [["Mana", function (r, t) { return r.mana_by_turn[t].toFixed(2); }],
                 ["Lands", function (r, t) { return r.lands_by_turn[t].toFixed(2); }],
@@ -249,7 +454,7 @@
                 ["Cards in hand", function (r, t) { return r["gas_t" + (t + 1)].toFixed(2); }]];
     var h = "<thead><tr><th>Turn</th>";
     cols.forEach(function (c) {
-      state.ids.forEach(function (id) { h += "<th>" + c[0] + (two ? " (" + (id === "A" ? "yours" : "second") + ")" : "") + "</th>"; });
+      state.ids.forEach(function (id) { h += "<th>" + c[0] + (two ? " (" + SERIES[id].short + ")" : "") + "</th>"; });
     });
     h += "</tr></thead><tbody>";
     for (var t = 0; t < rs[0].turns; t++) {
@@ -257,7 +462,7 @@
       cols.forEach(function (c) { rs.forEach(function (r) { h += "<td>" + c[1](r, t) + "</td>"; }); });
       h += "</tr>";
     }
-    $("#turntable").innerHTML = h + "</tbody>";
+    table.innerHTML = h + "</tbody>";
   }
 
   // ------------------------------------------------------------ charts
@@ -270,7 +475,7 @@
     return e;
   }
 
-  // Top of the y axis: four gridline steps of a round size (like 1, 2, 2.5, 5 x 10^n).
+  // Top of the y axis: four gridline steps of a round size.
   function niceMax(v) {
     var raw = v / 4, steps = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10], p = Math.pow(10, Math.floor(Math.log10(raw)));
     for (var i = 0; i < steps.length; i++) if (steps[i] * p >= raw) return 4 * steps[i] * p;
@@ -280,7 +485,7 @@
   function lineChart(fig, series, opt) {
     var legend = $(".legend", fig), plot = $(".plot", fig);
     legend.innerHTML = series.length > 1 ? series.map(function (s) {
-      return '<span><i style="background:' + COLORS[s.id] + '"></i>' + NAMES[s.id] + "</span>";
+      return '<span><i style="background:' + SERIES[s.id].color + '"></i>' + SERIES[s.id].name + "</span>";
     }).join("") : "";
     plot.innerHTML = "";
     var W = Math.max(300, plot.clientWidth || 480), H = 240;
@@ -305,11 +510,11 @@
     var sg = el("g", { "class": "series" }, svg);
     series.forEach(function (s) {
       var d = s.values.map(function (v, i) { return (i ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1); }).join("");
-      el("path", { d: d, stroke: COLORS[s.id] }, sg);
+      el("path", { d: d, stroke: SERIES[s.id].color }, sg);
     });
     // hover: crosshair + tooltip
     var cross = el("line", { "class": "cross", y1: m.t, y2: m.t + ih, visibility: "hidden" }, svg);
-    var dots = series.map(function (s) { return el("circle", { r: 5, fill: COLORS[s.id], visibility: "hidden" }, sg); });
+    var dots = series.map(function (s) { return el("circle", { r: 5, fill: SERIES[s.id].color, visibility: "hidden" }, sg); });
     var tip = document.createElement("div");
     tip.className = "tip"; tip.hidden = true; plot.appendChild(tip);
     var hit = el("rect", { x: m.l - 10, y: 0, width: iw + 20, height: H, fill: "transparent" }, svg);
@@ -323,7 +528,7 @@
         dots[j].setAttribute("visibility", "visible");
       });
       tip.innerHTML = "<b>Turn " + (i + 1) + "</b>" + series.map(function (s) {
-        return '<br><i style="background:' + COLORS[s.id] + '"></i>' + (series.length > 1 ? NAMES[s.id] + ": " : "") + opt.fmt(s.values[i]);
+        return '<br><i style="background:' + SERIES[s.id].color + '"></i>' + (series.length > 1 ? SERIES[s.id].name + ": " : "") + opt.fmt(s.values[i]);
       }).join("");
       tip.hidden = false;
       var left = x(i) / scale + 12, tw = tip.offsetWidth;
@@ -344,11 +549,12 @@
   var resizeTimer;
   window.addEventListener("resize", function () {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(function () { if (last) render(last); }, 150);
+    resizeTimer = setTimeout(function () { if (last[mode]) render(last[mode]); }, 150);
   });
 
   // ------------------------------------------------------------ share links
-  // ?a=lands,ramp,draw,commander,avg&b=...&g=games
+  // Deck: ?a=lands,ramp,draw,commander,avg&b=...&g=games
+  // Hand: ?h=L,L,L,sol,3,R,R&d=lands,ramp,draw,commander,avg&m=1&g=games#hand
 
   function pack(d) { return [d.lands, d.ramp, d.draw, d.commander, d.avg == null ? "" : d.avg].join(","); }
   function unpack(s) {
@@ -356,33 +562,57 @@
     return { lands: parseInt(p[0], 10), ramp: parseInt(p[1], 10), draw: parseInt(p[2], 10),
              commander: parseInt(p[3], 10), avg: p[4] ? parseFloat(p[4]) : null };
   }
-  function shareUrl() {
-    var q = "?a=" + pack(readDeck("A"));
-    if (compare.checked) q += "&b=" + pack(readDeck("B"));
-    q += "&g=" + gamesSel.value;
-    return location.pathname + q;
+  function deckQuery() {
+    return "?a=" + pack(readDeck("A")) + (compare.checked ? "&b=" + pack(readDeck("B")) : "") + "&g=" + gamesSel.value;
+  }
+  function handQuery() {
+    return "?h=" + hand.join(",") + "&d=" + pack(readDeck("H")) + (mulled.checked ? "&m=1" : "") +
+      "&g=" + hgamesSel.value + "#hand";
+  }
+  function setQuery(q) {
+    try { history.replaceState(null, "", location.pathname + q); } catch (e) { /* some embeds block it */ }
   }
 
-  $("#copylink").addEventListener("click", function () {
-    var url = location.origin + shareUrl(), done = function () {
-      var c = $("#copied"); c.hidden = false; setTimeout(function () { c.hidden = true; }, 2000);
-    };
-    if (navigator.clipboard) navigator.clipboard.writeText(url).then(done, function () { prompt("Copy this link:", url); });
-    else prompt("Copy this link:", url);
+  $$(".copylink").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var url = location.origin + location.pathname + (mode === "hand" ? handQuery() : deckQuery());
+      var note = $(".copied", btn.parentNode);
+      var done = function () { note.textContent = "Link copied"; note.hidden = false; setTimeout(function () { note.hidden = true; }, 2000); };
+      var fallback = function () { note.textContent = url; note.hidden = false; };
+      if (navigator.clipboard) navigator.clipboard.writeText(url).then(done, fallback);
+      else fallback();
+    });
   });
 
+  function selectGames(sel, g) {
+    g = parseInt(g, 10);
+    if ($('option[value="' + g + '"]', sel)) sel.value = String(g);
+  }
+
   var q = new URLSearchParams(location.search);
-  if (q.get("a")) {
+  setHand(3, []);
+  if (q.get("h")) {
+    var slots = q.get("h").split(",").filter(function (v) { return LABEL[v]; }).slice(0, 7);
+    var lands = slots.filter(function (v) { return v === "L"; }).length;
+    setHand(lands, slots.filter(function (v) { return v !== "L" && v !== "R"; }));
+    if (q.get("d")) writeDeck("H", unpack(q.get("d")));
+    mulled.checked = q.get("m") === "1";
+    if (q.get("g")) selectGames(hgamesSel, q.get("g"));
+    updateHints();
+    setMode("hand");
+    simulateHand();
+  } else if (q.get("a")) {
     writeDeck("A", unpack(q.get("a")));
     if (q.get("b")) {
       compare.checked = true;
       compare.dispatchEvent(new Event("change"));
       writeDeck("B", unpack(q.get("b")));
     }
-    if (q.get("g") && $('option[value="' + parseInt(q.get("g"), 10) + '"]', gamesSel)) gamesSel.value = parseInt(q.get("g"), 10);
+    if (q.get("g")) selectGames(gamesSel, q.get("g"));
     updateHints();
-    simulate();
+    simulateDeck();
   } else {
     updateHints();
+    if (location.hash === "#hand") setMode("hand");
   }
 })();

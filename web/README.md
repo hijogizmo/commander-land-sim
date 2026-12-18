@@ -5,14 +5,20 @@ install Python. Type in your lands, ramp, card draw, average mana value and comm
 press Simulate, and you get a table and charts. You can also compare two decks side by side
 and copy a link that opens the page with your decks filled in.
 
+The second tab, "Test a hand", answers keep or mulligan: pick your opening seven card by card
+(lands, Sol Ring, rocks, draw spells, spells by mana value, or "any nonland card") and it plays
+the hand kept and mulliganed, many times over. It's the sim from the hand videos (two lands,
+slow hand, Sol Ring, five lands), using [`five-lands/fivelands.py`](../five-lands/fivelands.py).
+
 It's plain files with no build step, no libraries and no server code:
 
 | File | What it does |
 |---|---|
 | `index.html` | the page |
+| `privacy.html` | privacy policy (the page collects nothing) |
 | `style.css` | the dark look from the videos |
 | `app.js` | reads the form, draws the table and charts, share links |
-| `sim.js` | the sim: a line-by-line port of [`curve/curve.py`](../curve/curve.py) |
+| `sim.js` | the sim: a line-by-line port of [`curve/curve.py`](../curve/curve.py) and the hand test from [`five-lands/fivelands.py`](../five-lands/fivelands.py) |
 | `worker.js` | runs `sim.js` in the background so the page doesn't freeze |
 | `check_against_python.js` | checks the port against the Python code |
 
@@ -20,22 +26,23 @@ It's plain files with no build step, no libraries and no server code:
 
 `sim.js` uses the same random number generator as Python (Mersenne Twister, seeded and
 shuffled the way Python's `random` module does it). With the same deck, game count and seed
-it plays the exact same games as `curve.py` and gives the exact same numbers, down to the
-last decimal. To check:
+it plays the exact same games as `curve.py` (and `fivelands.py` for hands) and gives the exact
+same numbers, down to the last decimal. To check:
 
 ```
 node web/check_against_python.js
 ```
 
-It runs eight different decks through both and compares every number (113 per deck).
+It runs eight decks and eight hands through both and compares every number.
 
 ## Putting it on a website
 
-Upload the files in this folder (`index.html`, `style.css`, `app.js`, `sim.js`, `worker.js`)
+Upload the files in this folder (`index.html`, `privacy.html`, `style.css`, `app.js`, `sim.js`, `worker.js`)
 to any folder on any web host. Nothing runs on the server, so any host that serves plain
 files works. You can also open `index.html` straight from your computer.
 
 ## What's not in it yet
 
-Colors, tapped lands and fetchlands. They're in the Python code (`missing-color/`, `tapped/`,
+Colors, tapped lands and fetchlands, in both tabs. The missing color hand video needs colors, so
+it isn't covered yet. They're in the Python code (`missing-color/`, `tapped/`,
 `bonus-04-deck-thinning/`) and can be added the same way.

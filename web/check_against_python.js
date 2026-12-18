@@ -48,8 +48,49 @@ for (const d of decks) {
     console.log(`same      ${label}  (${Object.keys(py).length} numbers, commander turn ${js.cmdr_turn.toFixed(3)})`);
   }
 }
+// Test a hand: five-lands/fivelands.py's hand_test, kept and mulliganed.
+const FIVE = path.join(__dirname, "..", "five-lands", "fivelands.py");
+const hands = [
+  { handLands: 5, cards: [] },
+  { handLands: 2, cards: ["2", "3"] },
+  { handLands: 1, cards: ["sol", "2", "3"], alreadyMulled: true },
+  { handLands: 3, cards: ["4", "5", "6", "7"], lands: 38, avg: 3.4, commander: 5 },
+  { handLands: 2, cards: ["rock", "growth", "cultivate", "draw2", "engine"], ramp: 12 },
+  { handLands: 4, cards: ["cantrip", "draw3", "value"], draw: 0, ramp: 0 },
+  { handLands: 0, cards: ["dork", "sol", "1", "2", "8", "9", "draw2"] },
+  { handLands: 7, cards: [], lands: 33, commander: 2 },
+];
+const HAND_GAMES = 1500;
+for (const h of hands) {
+  const d = Object.assign({ lands: 36, ramp: 8, draw: 10, commander: 4, avg: null,
+    alreadyMulled: false, games: HAND_GAMES, seed: 1 }, h);
+  const args = [FIVE, "hand", "--json", "--games", String(d.games), "--seed", "1",
+    "--lands", String(d.handLands), "--deck-lands", String(d.lands), "--ramp", String(d.ramp),
+    "--draw", String(d.draw), "--commander", String(d.commander)];
+  if (d.cards.length) args.push("--cards", ...d.cards);
+  if (d.avg != null) args.push("--avg", String(d.avg));
+  if (d.alreadyMulled) args.push("--already-mulled");
+  const py = JSON.parse(execFileSync("python3", args, { encoding: "utf8" }));
+  const js = sim.handTest(d);
+  const diffs = [];
+  for (const side of ["keep", "mulligan"]) {
+    for (const k of Object.keys(py[side])) {
+      if (Math.abs(py[side][k] - js[side][k]) > 1e-9) diffs.push(`${side}.${k}: python ${py[side][k]}, js ${js[side][k]}`);
+    }
+  }
+  if (Math.abs(py.deck_avg - js.deck_avg) > 1e-9) diffs.push(`deck_avg ${py.deck_avg} vs ${js.deck_avg}`);
+  const label = `hand ${d.handLands} lands + ${d.cards.join(" ") || "random"}` + (d.alreadyMulled ? " (mulled)" : "");
+  if (diffs.length) {
+    bad++;
+    console.log(`DIFFERENT ${label}\n  ` + diffs.slice(0, 10).join("\n  "));
+  } else {
+    console.log(`same      ${label}  (${2 * Object.keys(py.keep).length} numbers, keep ${js.keep.spent_t1_t8.toFixed(2)} vs mull ${js.mulligan.spent_t1_t8.toFixed(2)})`);
+  }
+}
+
+const total = decks.length + hands.length;
 if (bad) {
-  console.log(`\n${bad} of ${decks.length} decks differ.`);
+  console.log(`\n${bad} of ${total} tests differ.`);
   process.exit(1);
 }
-console.log(`\nAll ${decks.length} decks match the Python sim exactly.`);
+console.log(`\nAll ${decks.length} decks and ${hands.length} hands match the Python sims exactly.`);

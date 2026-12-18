@@ -98,6 +98,35 @@
     return r;
   };
 
+  PyRandom.prototype.choice = function (seq) {
+    return seq[this.randbelow(seq.length)];
+  };
+
+  // random.sample(population, k), same draws as Python's.
+  PyRandom.prototype.sample = function (population, k) {
+    var n = population.length, result = new Array(k), i, j;
+    if (k < 0 || k > n) throw new Error("Sample larger than population or is negative");
+    var setsize = 21;
+    if (k > 5) setsize += Math.pow(4, Math.ceil(Math.log(k * 3) / Math.log(4)));
+    if (n <= setsize) {
+      var pool = population.slice();
+      for (i = 0; i < k; i++) {
+        j = this.randbelow(n - i);
+        result[i] = pool[j];
+        pool[j] = pool[n - i - 1];
+      }
+    } else {
+      var selected = {};
+      for (i = 0; i < k; i++) {
+        j = this.randbelow(n);
+        while (selected[j]) j = this.randbelow(n);
+        selected[j] = true;
+        result[i] = population[j];
+      }
+    }
+    return result;
+  };
+
   PyRandom.prototype.shuffle = function (x) {
     for (var i = x.length - 1; i > 0; i--) {
       var j = this.randbelow(i + 1);
@@ -278,8 +307,9 @@
     return hand;
   }
 
-  function mulligan(deck, rng) {
-    var mulls = 0;
+  // mulls: mulligans already taken (the hand test starts at 1, the free one).
+  function mulligan(deck, rng, mulls) {
+    mulls = mulls || 0;
     for (;;) {
       var lib = deck.slice();
       rng.shuffle(lib);
@@ -298,9 +328,10 @@
 
   // --------------------------------------------------------------- one game
   // curve.py's play() with colors off, no tapped lands and no fetchlands
-  // (the defaults the core videos used).
+  // (the defaults the core videos used). searchRng: land search takes a
+  // random basic (curve.py's search_rng, used by the hand videos).
 
-  function play(hand, lib, commander, turns) {
+  function play(hand, lib, commander, turns, searchRng) {
     hand = hand.slice();
     lib = lib.slice();
     var st = { pos: 0, lands: 0, rocks: 0, dorksReady: 0, dorksNew: 0, engines: 0,
@@ -315,6 +346,13 @@
       }
     }
     function fetchLand() {
+      if (searchRng) {
+        var basics = [];
+        for (var b = st.pos; b < lib.length; b++) if (lib[b] === LAND_CARD) basics.push(b);
+        if (!basics.length) return false;
+        lib.splice(searchRng.choice(basics), 1);
+        return true;
+      }
       for (var i = st.pos; i < lib.length; i++) {
         if (lib[i] === LAND_CARD) { lib.splice(i, 1); return true; }
       }
@@ -490,6 +528,13 @@
     a("missed_t1_t6", r.missed[5]);
     a("no_spell_t1_t4", r.cast[3] === 0);
     a("cast_t1_t4", r.cast[3]);
+    // five-lands/fivelands.py's extras (FloodTally)
+    a("cmdr_by_t4", r.cmdrTurn <= 4);
+    a("cmdr_by_t5", r.cmdrTurn <= 5);
+    var idle = 0;
+    for (t = 1; t < 8; t++) idle += r.idle[t] ? 1 : 0;
+    a("idle_t2_t8", idle);
+    [3, 4, 5].forEach(function (T) { a("spent_t1_t" + T, r.spent[T - 1]); });
     [6, 8, 10, 12].forEach(function (T) {
       if (T <= this.turns) {
         a("spent_t1_t" + T, r.spent[T - 1]);
@@ -559,7 +604,72 @@
     return r;
   }
 
-  var api = { PyRandom: PyRandom, deckTest: deckTest, curveFor: curveFor,
+  // ------------------------------------------------------------- hand test
+  // five-lands/fivelands.py's hand_test: deal a given opening seven many
+  // times, play it kept, and play a mulligan from the same deck.
+
+  var CARD_NAMES = {};
+  NAMES.forEach(function (n, k) { CARD_NAMES[n] = k; });
+
+  // "3" -> a 3-mana spell, "rock" -> a 2-mana rock, as in fivelands.py.
+  function parseCard(tok) {
+    if (/^[0-9]+$/.test(tok)) return card(SPELL, parseInt(tok, 10));
+    var k = CARD_NAMES[tok];
+    if (k == null || COST[k] == null) throw new Error("unknown card " + tok);
+    return card(k, COST[k]);
+  }
+
+  function deal(deck, rng, lands, cards, size) {
+    var pool = deck.slice(), hand = [];
+    function take(pred, k) {
+      var idx = [];
+      for (var i = 0; i < pool.length; i++) if (pred(pool[i])) idx.push(i);
+      if (idx.length < k) throw new Error("the deck doesn't have those cards");
+      rng.sample(idx, k).sort(function (a, b) { return b - a; })
+        .forEach(function (i) { hand.push(pool.splice(i, 1)[0]); });
+    }
+    take(function (c) { return kindOf(c) === LAND; }, lands);
+    cards.forEach(function (c) {
+      if (pool.indexOf(c) < 0) {
+        // Not in this deck: it replaces a random spell, so the deck stays 99.
+        var spells = [];
+        for (var i = 0; i < pool.length; i++) if (kindOf(pool[i]) === SPELL) spells.push(i);
+        pool[rng.choice(spells)] = c;
+      }
+      take(function (x) { return x === c; }, 1);
+    });
+    take(function (c) { return kindOf(c) !== LAND; }, size - hand.length);
+    rng.shuffle(pool);
+    return { hand: hand, lib: pool };
+  }
+
+  // opts: handLands, cards (["2", "rock", ...]), lands (deck), ramp, draw,
+  // avg, commander, games, seed, alreadyMulled, turns.
+  function handTest(opts, onProgress) {
+    var games = opts.games || 20000, turns = opts.turns || TURNS, commander = opts.commander;
+    var seed = opts.seed == null ? 1 : opts.seed;
+    var rng = new PyRandom(seed), search = new PyRandom(seed + 7919);
+    var ramp = rampMix(opts.ramp), draw = drawMix(opts.draw);
+    var avg = opts.avg == null ? null : opts.avg;
+    var deck = buildDeck(opts.lands, ramp, draw, avg == null ? null : curveFor(avg, opts.lands, ramp, draw));
+    var cards = (opts.cards || []).map(parseCard);
+    if (opts.handLands + cards.length > 7) throw new Error("more than seven cards");
+    var keep = new Tally(turns, commander), mull = new Tally(turns, commander);
+    var start = opts.alreadyMulled ? 2 : 1;
+    for (var g = 0; g < games; g++) {
+      var d = deal(deck, rng, opts.handLands, cards, 7);
+      keep.game(play(d.hand, d.lib, commander, turns, search), 0);
+      var m = mulligan(deck, rng, start);
+      mull.game(play(m.hand, m.lib, commander, turns, search), m.mulls);
+      if (onProgress && (g + 1) % 1000 === 0) onProgress(g + 1, games);
+    }
+    return { deck_avg: Math.round(avgMv(deck) * 1000) / 1000, deck_lands: opts.lands,
+             ramp: opts.ramp, draw: opts.draw, commander: commander,
+             already_mulled: !!opts.alreadyMulled, games: games,
+             keep: keep.result(), mulligan: mull.result() };
+  }
+
+  var api = { PyRandom: PyRandom, deckTest: deckTest, handTest: handTest, curveFor: curveFor,
               rampMix: rampMix, drawMix: drawMix, buildDeck: buildDeck, avgMv: avgMv,
               typicalAvg: function (lands, ramp, draw) {
                 return avgMv(buildDeck(lands, rampMix(ramp), drawMix(draw), null));
