@@ -143,18 +143,26 @@
   function setHand(lands, cards) {
     hand = [];
     for (var i = 0; i < lands; i++) hand.push("L");
-    cards.forEach(function (c) { if (hand.length < 7) hand.push(c); });
+    // Only card values the page knows (they can come from a shared link).
+    cards.forEach(function (c) { if (hand.length < 7 && LABEL.hasOwnProperty(c)) hand.push(c); });
     while (hand.length < 7) hand.push("R");
     drawHand();
   }
 
   function drawHand() {
     var ol = $("#hand");
-    ol.innerHTML = hand.map(function (v, i) {
-      return '<li class="cardtile ' + kindClass(v) + '"><span class="cost" aria-hidden="true">' + costOf(v) +
-        '</span><span class="cname" aria-hidden="true">' + LABEL[v].replace(/ \(\d+\)$/, "") + '</span><label><span class="sr">Card ' + (i + 1) + '</span><select data-slot="' + i + '">' + optionsHtml +
-        "</select></label></li>";
-    }).join("");
+    ol.textContent = "";
+    hand.forEach(function (v, i) {
+      var li = document.createElement("li");
+      li.className = "cardtile " + kindClass(v);
+      li.innerHTML = '<span class="cost" aria-hidden="true"></span><span class="cname" aria-hidden="true"></span>' +
+        '<label><span class="sr"></span><select>' + optionsHtml + "</select></label>";
+      $(".cost", li).textContent = costOf(v);
+      $(".cname", li).textContent = LABEL[v].replace(/ \(\d+\)$/, "");
+      $(".sr", li).textContent = "Card " + (i + 1);
+      $("select", li).setAttribute("data-slot", String(i));
+      ol.appendChild(li);
+    });
     $$("select", ol).forEach(function (s, i) { s.value = hand[i]; });
     var lands = hand.filter(function (v) { return v === "L"; }).length;
     var any = hand.filter(function (v) { return v === "R"; }).length;
@@ -592,7 +600,7 @@
   var q = new URLSearchParams(location.search);
   setHand(3, []);
   if (q.get("h")) {
-    var slots = q.get("h").split(",").filter(function (v) { return LABEL[v]; }).slice(0, 7);
+    var slots = q.get("h").split(",").filter(function (v) { return LABEL.hasOwnProperty(v); }).slice(0, 7);
     var lands = slots.filter(function (v) { return v === "L"; }).length;
     setHand(lands, slots.filter(function (v) { return v !== "L" && v !== "R"; }));
     if (q.get("d")) writeDeck("H", unpack(q.get("d")));
