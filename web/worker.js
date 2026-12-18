@@ -1,5 +1,5 @@
 /* Runs the sim off the page's main thread so the page stays responsive. */
-importScripts("sim.js");
+importScripts("sim.js?v=3");   // same version as index.html
 
 self.onmessage = function (e) {
   var jobs = e.data.jobs, results = [];

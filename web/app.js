@@ -195,7 +195,9 @@
   // ------------------------------------------------------------ running
 
   var worker = null;
-  try { worker = new Worker("worker.js"); } catch (e) { worker = null; }
+  // Same ?v= as the script tags in index.html, so an update reaches the worker too.
+  var tag = $('script[src^="app.js"]'), ver = tag && /[?&]v=([\w.]+)/.exec(tag.getAttribute("src"));
+  try { worker = new Worker("worker.js" + (ver ? "?v=" + ver[1] : "")); } catch (e) { worker = null; }
 
   function run(jobs, done, progress, fail) {
     if (worker) {
