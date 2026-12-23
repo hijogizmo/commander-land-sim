@@ -78,11 +78,16 @@ def main():
         fig.subplots_adjust(left=left, right=right, top=0.86, bottom=bottom)
         return fig, ax
 
-    def bars(ax, items, show, fmt, lo, hi, size=28, ticks=19):
+    def bars(ax, items, show, fmt, lo, hi, size=28, ticks=19, inside=False):
         """items: (label, value, color). The first `show` are drawn, the rest
-        keep their space so build states line up."""
+        keep their space so build states line up. inside: labels go in the bars,
+        clear of a reference line just above them."""
         for i, (_, v, c) in enumerate(items[:show]):
             ax.bar(i, v - lo, bottom=lo, color=c, width=0.64)
+            if inside:
+                ax.text(i, v - (hi - lo) * 0.03, fmt.format(v), ha="center", va="top", color=TEXT,
+                        fontsize=size, weight="bold")
+                continue
             ax.text(i, v + (hi - lo) * 0.012, fmt.format(v), ha="center", va="bottom", color=TEXT,
                     fontsize=size, weight="bold", bbox=dict(facecolor=BG, edgecolor="none", pad=2))
         ax.set_xticks(range(show), [i[0] for i in items[:show]], fontsize=ticks)
@@ -192,7 +197,7 @@ def main():
              ("Cut 2 lands,\nadd the 4 Moxes", f(packs["moxes, cut 2 lands"], k) * 100, MOXC),
              ("Cut 4 lands,\nadd the 4 Moxes", f(packs["moxes, cut 4 lands"], k) * 100, SPELLS)]
     fig, ax = new_fig()
-    bars(ax, items, 3, "{:.0f}%", 70, 100, size=32, ticks=22)
+    bars(ax, items, 3, "{:.0f}%", 70, 100, size=32, ticks=22, inside=True)
     ax.axhline(items[0][1], color=GREY, lw=2, ls="--", zorder=0)
     ax.yaxis.set_major_formatter(pct)
     ax.set_ylabel("Commander out by turn 4")
