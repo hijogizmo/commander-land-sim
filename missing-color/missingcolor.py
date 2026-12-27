@@ -133,7 +133,7 @@ def hand_test(lands=("G", "G", "G"), cards=None, deck_lands=36, ramp=8, draw=10,
         mull.game(play(h, lib, commander, **kw), m)
     return {"deck_avg": round(avg_mv([c[:2] for c in deck]), 3), "deck_lands": deck_lands,
             "ramp": ramp, "draw": draw, "commander": commander, "colors": colors,
-            "duals": duals, "already_mulled": already_mulled, "games": games,
+            "duals": duals, "pairs": color_kw.get("pairs", 0), "already_mulled": already_mulled, "games": games,
             "keep": keep.result(), "mulligan": mull.result()}
 
 
@@ -171,6 +171,8 @@ if __name__ == "__main__":
     h.add_argument("--colors", default="GU", help="the deck's colors (default GU)")
     h.add_argument("--duals", type=int, default=6,
                    help="lands in the deck that make every color (default 6)")
+    h.add_argument("--pairs", type=int, default=0,
+                   help="lands in the deck that make two of your colors (default 0)")
     h.add_argument("--split", type=float, nargs="+", default=None,
                    help="weight of each color, e.g. 2 1 for a deck that's mostly the "
                         "first color (default even)")
@@ -186,7 +188,8 @@ if __name__ == "__main__":
     a = ap.parse_args()
     cards = [parse_card(t) for t in a.cards] if a.cards else None
     r = hand_test(a.lands, cards, a.deck_lands, a.ramp, a.draw, a.avg, a.commander,
-                  a.colors, a.duals, a.split, a.games, a.seed, a.already_mulled)
+                  a.colors, a.duals, a.split, a.games, a.seed, a.already_mulled,
+                  pairs=a.pairs)
     if a.json:
         print(json.dumps(r, indent=2))
         sys.exit()
@@ -195,7 +198,8 @@ if __name__ == "__main__":
     rest = 7 - len(a.lands) - len(named)
     print("Hand: " + " ".join(a.lands) + "".join(f" + {c}" for c in named)
           + (f" + {rest} random" if rest > 0 else ""))
-    print(f"Deck: {a.colors}, {a.deck_lands} lands ({a.duals} make every color), {a.ramp} ramp, "
+    print(f"Deck: {a.colors}, {a.deck_lands} lands ({a.duals} make every color"
+          + (f", {a.pairs} make two" if a.pairs else "") + f"), {a.ramp} ramp, "
           f"{a.draw} draw, average mana value {r['deck_avg']:.2f}, {a.commander}-mana commander. "
           f"{a.games:,} games each way." + (" Free mulligan used." if a.already_mulled else ""))
     print(f"\n{'':32}{'Keep':>8}{'Mulligan':>10}")
