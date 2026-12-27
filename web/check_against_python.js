@@ -4,9 +4,11 @@
  * Python: same deck, same seed, same numbers.
  *   - Test a deck:  web/websim.py (curve/curve.py, colors/fixing.py played by
  *                   missing-color/colorsim.py), and the episode scripts
- *                   curve-shape/shape.py and colors/fixing.py themselves
+ *                   curve-shape/shape.py, colors/fixing.py, bonus-03-mdfc/mdfc.py
+ *                   and bonus-02-fast-mana/fastmana.py themselves
  *   - Test a hand:  five-lands/fivelands.py, and missing-color/missingcolor.py
- *                   for hands with colors
+ *                   for hands with colors, web/websim.py and fastmana.py for
+ *                   hands with MDFCs, Moxes and rituals
  *
  *     node web/check_against_python.js          # from the repo's top folder
  *
@@ -36,6 +38,16 @@ function next() {
 }
 function python(args) {
   return new Promise((resolve, reject) => { waiting.push({ args, resolve, reject }); next(); });
+}
+
+// The options for MDFCs, Moxes and rituals.
+function extras(d) {
+  const out = [];
+  if (d.mdfcs) out.push("--mdfcs", String(d.mdfcs));
+  if (d.mdfcMv) out.push("--mdfc-mv", String(d.mdfcMv));
+  if (d.mdfcUntapped) out.push("--mdfc-untapped");
+  if (d.fast) out.push("--fast", ...Object.keys(d.fast).flatMap((k) => new Array(d.fast[k]).fill(k)));
+  return out;
 }
 
 function compare(py, js, prefix, diffs) {
@@ -89,6 +101,21 @@ const decks = [
   { lands: 36, ramp: 8, draw: 10, commander: 4, avg: null, byCost: [6, 9, 6, 0, 9, 8, 7, 0], colors: "GUR", duals: 1, twoColor: 9, tapped: 3 },
   { lands: 37, ramp: 10, draw: 12, commander: 5, avg: null, byCost: [8, 10, 9, 6, 4, 2, 1, 0], colors: "WUBRG", duals: 4, twoColor: 10, tapped: 6, fetches: 4, pips: "CCC" },
   { lands: 36, ramp: 8, draw: 10, commander: 4, avg: null, colors: "G", fit: "best", pips: "CC" },
+  // colorless lands
+  { lands: 36, ramp: 8, draw: 10, commander: 4, avg: null, colors: "GUR", duals: 1, twoColor: 6, colorless: 4 },
+  { lands: 37, ramp: 10, draw: 10, commander: 5, avg: 3.2, colors: "GURW", duals: 2, twoColor: 8, tapped: 12, fetches: 4, colorless: 6, pips: "CC" },
+  { lands: 36, ramp: 8, draw: 10, commander: 4, avg: null, colors: "B", colorless: 8, pips: "CCC", byCost: [6, 9, 6, 0, 9, 8, 7, 0] },
+  // MDFCs
+  { lands: 32, ramp: 8, draw: 10, commander: 4, avg: null, mdfcs: 4 },
+  { lands: 28, ramp: 10, draw: 10, commander: 5, avg: 3.3, mdfcs: 10, mdfcMv: 5, mdfcUntapped: true, tapped: 6, fetches: 3 },
+  { lands: 30, ramp: 8, draw: 10, commander: 4, avg: null, mdfcs: 8, mdfcMv: 7, tapped: 8, byCost: [6, 9, 6, 0, 9, 7, 6, 0] },
+  // Moxes and rituals
+  { lands: 32, ramp: 8, draw: 10, commander: 4, avg: null, fast: { mox: 1, chrome: 1, diamond: 1, amber: 1 } },
+  { lands: 33, ramp: 8, draw: 10, commander: 6, avg: 2.8, fast: { petal: 1, ritual: 4, song: 2 }, tapped: 5, fetches: 4 },
+  { lands: 30, ramp: 14, draw: 12, commander: 3, avg: null, fast: { diamond: 6, amber: 6, ritual: 6 }, fit: "best" },
+  // everything at once
+  { lands: 31, ramp: 9, draw: 11, commander: 5, avg: null, mdfcs: 5, mdfcMv: 2, tapped: 4, fetches: 5, byCost: [5, 6, 6, 5, 5, 4, 2, 2],
+    fast: { mox: 1, chrome: 2, amber: 1, petal: 1, ritual: 2, song: 1 } },
 ];
 const GAMES = 2000;
 
@@ -105,6 +132,8 @@ const deckRuns = decks.map((d) => {
   if (d.pips) args.push("--pips", d.pips);
   if (d.byCost) args.push("--curve", ...d.byCost.map(String));
   if (d.fit) args.push("--fit", d.fit);
+  if (d.colorless) args.push("--colorless", String(d.colorless));
+  args.push(...extras(d));
   return python(args);
 });
 for (const [i, d] of decks.entries()) {
@@ -144,6 +173,50 @@ for (const [colors, duals, tapped, pips] of bases) {
   const want = {};
   for (const k of Object.keys(a)) if (/^(spent|cast|cmdr|colors_by|missed|mulls|avg|wasted|drawn)/.test(k) && b[k] != null) want[k] = a[k];
   report(`fixing.py ${colors}, ${duals} duals, ${tapped} tapped duals, ${pips} (${Object.keys(want).length} numbers)`, compare(want, b, "", []));
+}
+
+const mdfcs = [[32, 4, 3, false], [30, 6, 7, true]];
+for (const [lands, n, mv, untapped] of mdfcs) {
+  const a = (await episode("bonus-03-mdfc", "mdfc.py", ["deck", "--lands", String(lands), "--mdfcs", String(n), "--mv", String(mv)]
+    .concat(untapped ? ["--untapped"] : [])))["This deck"];
+  const b = sim.deckTest({ lands, ramp: 8, draw: 10, commander: 4, mdfcs: n, mdfcMv: mv, mdfcUntapped: untapped, games: GAMES, seed: 1 });
+  const want = {};
+  for (const k of Object.keys(a)) if (/^(spent|cast|cmdr|mdfc_|missed_t1_t6|mulls|empty|wasted)/.test(k)) want[k] = a[k];
+  report(`mdfc.py ${lands} lands + ${n} MDFCs (${Object.keys(want).length} numbers)`, compare(want, b, "", []));
+}
+const packages = [[4, { chrome: 1, diamond: 1, amber: 1, mox: 1 }], [2, { petal: 1, ritual: 2, song: 1 }]];
+for (const [cut, fast] of packages) {
+  // same order as the page's deck
+  const add = sim.FAST.flatMap((k) => new Array(fast[k] || 0).fill(k));
+  const a = (await episode("bonus-02-fast-mana", "fastmana.py", ["deck", "--cut-lands", String(cut), "--add", ...add]))["With them"];
+  const b = sim.deckTest({ lands: 36 - cut, ramp: 8, draw: 10, commander: 4, fast, games: GAMES, seed: 1 });
+  const want = {};
+  for (const k of Object.keys(a)) if (/^(spent|cast|cmdr_turn|mox_played|rituals|missed|mulls|empty|wasted)/.test(k)) want[k] = a[k];
+  report(`fastmana.py ${add.join(" ")} for ${cut} lands (${Object.keys(want).length} numbers)`, compare(want, b, "", []));
+}
+
+// Hands with MDFCs, Moxes or rituals: websim.py, and fastmana.py for its own.
+const fastHands = [
+  { handLands: 2, cards: ["ritual"], episode: true },
+  { handLands: 1, cards: ["mox"], alreadyMulled: true, episode: true },
+  { handLands: 2, cards: ["mdfc", "chrome", "3"], fast: { ritual: 2 } },
+  { handLands: 1, cards: ["mdfc", "mdfc", "rock"], mdfcs: 6, mdfcMv: 4, mdfcUntapped: true, lands: 31, avg: 3.1 },
+  { handLands: 3, cards: ["song", "petal", "9"], mdfcs: 3, commander: 6 },
+];
+for (const h of fastHands) {
+  const d = Object.assign({ lands: 36, ramp: 8, draw: 10, commander: 4, avg: null, games: 1500, seed: 1 }, h);
+  const args = ["hand", "--json", "--lands", String(d.handLands), "--cards", ...d.cards, "--deck-lands", String(d.lands),
+    "--commander", String(d.commander), "--games", String(d.games), "--seed", "1"].concat(d.alreadyMulled ? ["--already-mulled"] : []);
+  const js = sim.fullHandTest(d), label = `hand ${d.handLands} lands + ${d.cards.join(" ")}`;
+  const a = await python([WEBSIM, ...args, ...(d.avg != null ? ["--avg", String(d.avg)] : []), ...extras(d)]);
+  report(`${label}  (keep ${js.keep.spent_t1_t8.toFixed(2)} vs mull ${js.mulligan.spent_t1_t8.toFixed(2)})`, compare(a, js, "", []));
+  if (!h.episode) continue;
+  const f = await python([path.join(__dirname, "..", "bonus-02-fast-mana", "fastmana.py"), ...args]), want = {};
+  for (const side of ["keep", "mulligan"]) {
+    want[side] = {};
+    for (const k of Object.keys(f[side])) if (/^(spent|cast|cmdr_turn|mox|rituals|missed|mulls|empty)/.test(k)) want[side][k] = f[side][k];
+  }
+  report(`${label}, fastmana.py`, compare(want, js, "", []));
 }
 
 // Test a hand: five-lands/fivelands.py's hand_test, kept and mulliganed.
@@ -201,6 +274,8 @@ const colorHands = [
   { handColors: ["W", "W", "W", "W"], cards: ["off"], colors: "WUBRG", duals: 10, lands: 38 },
   { handColors: ["G", "GR", "RU"], cards: ["on"], colors: "GRU", duals: 1, twoColor: 9, commander: 5 },
   { handColors: ["WU", "WU"], cards: ["rock", "off"], colors: "WUBRG", duals: 3, twoColor: 14, lands: 38, commander: 5 },
+  { handColors: ["G", "C", "U"], cards: ["on"], duals: 4, colorless: 5 },
+  { handColors: ["G", "GR"], cards: [], colors: "GRU", duals: 1, twoColor: 6, colorless: 3 },
 ];
 const COLOR_GAMES = 1000;
 const colorDeck = (h) => Object.assign({ lands: 36, ramp: 8, draw: 10, commander: 4, avg: null, colors: "GU",
@@ -210,7 +285,7 @@ const colorRuns = colorHands.map((h) => {
   const args = [MISSING, "hand", "--json", "--games", String(d.games), "--seed", "1",
     "--lands", ...d.handColors, "--deck-lands", String(d.lands), "--ramp", String(d.ramp),
     "--draw", String(d.draw), "--commander", String(d.commander), "--colors", d.colors,
-    "--duals", String(d.duals), "--pairs", String(d.twoColor || 0)];
+    "--duals", String(d.duals), "--pairs", String(d.twoColor || 0), "--colorless", String(d.colorless || 0)];
   if (d.cards.length) args.push("--cards", ...d.cards);
   if (d.avg != null) args.push("--avg", String(d.avg));
   if (d.alreadyMulled) args.push("--already-mulled");
@@ -229,10 +304,11 @@ for (const [i, h] of colorHands.entries()) {
   }
 }
 
-const total = decks.length + shapes.length + bases.length + hands.length + colorHands.length;
+const episodes = shapes.length + bases.length + mdfcs.length + packages.length;
+const total = decks.length + episodes + fastHands.length + hands.length + colorHands.length;
 if (bad) {
   console.log(`\n${bad} of ${total} tests differ.`);
   process.exit(1);
 }
-console.log(`\nAll ${decks.length} decks, ${shapes.length + bases.length} episode decks, ${hands.length} hands and ${colorHands.length} color hands match the Python sims exactly.`);
+console.log(`\nAll ${decks.length} decks, ${episodes} episode decks, ${hands.length + fastHands.length} hands and ${colorHands.length} color hands match the Python sims exactly.`);
 })().catch((err) => { console.error(err.message); process.exit(1); });

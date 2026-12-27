@@ -54,7 +54,7 @@ PIPS = ("single", "normal", "CC", "CCC")
 
 def color_deck(deck, colors="GUR", tower=1, duals=0, tapped_duals=0, pips="normal",
                gold=0.1, ramp_color=None, draw_color=None, seed=0, fetches=0,
-               more_tapped=0, cap_pips=False):
+               more_tapped=0, cap_pips=False, colorless=0):
     """Give curve.build_deck's 99 cards a mana base and pips (see the top of
     the file).
 
@@ -65,7 +65,9 @@ def color_deck(deck, colors="GUR", tower=1, duals=0, tapped_duals=0, pips="norma
     cap_pips     a two-color card that costs 1 needs one pip, not two. Without
                  it such a card can't exist in Magic, and playing one taps
                  nearly all your mana. Episode 11's decks have none at 36
-                 lands and 8 ramp, and one or two at some other counts."""
+                 lands and 8 ramp, and one or two at some other counts.
+    colorless    lands that only make colorless mana, untapped (War Room,
+                 Reliquary Tower). They come out of the basics."""
     n = len(colors)
     if pips not in PIPS:
         raise ValueError(f"pips must be one of {PIPS}")
@@ -75,7 +77,7 @@ def color_deck(deck, colors="GUR", tower=1, duals=0, tapped_duals=0, pips="norma
     lands = [c for c in deck if c[0] == LAND]
     if n == 1:
         tower, duals, tapped_duals = 0, 0, 0
-    if tower + duals + tapped_duals + fetches > len(lands):
+    if tower + duals + tapped_duals + fetches + colorless > len(lands):
         raise ValueError("more fixing lands than lands")
     order = pair_order(colors)
     out = [(LAND, 0, colors)] * tower
@@ -92,7 +94,7 @@ def color_deck(deck, colors="GUR", tower=1, duals=0, tapped_duals=0, pips="norma
         for col in c[2]:
             if c[2] != colors:
                 have[col] += 1
-    basics = even_split(len(lands) - len(out) - fetches, colors, have)
+    basics = even_split(len(lands) - len(out) - fetches - colorless, colors, have)
     if more_tapped > tower + len(basics):
         raise ValueError("more tapped lands than lands that can be tapped")
     out += [(LAND, 0, col) for col in basics]
@@ -102,7 +104,7 @@ def color_deck(deck, colors="GUR", tower=1, duals=0, tapped_duals=0, pips="norma
     spots = list(range(tower)) + list(range(len(out) - 1, len(out) - 1 - len(basics), -1))
     for i in spots[:more_tapped]:
         out[i] = (TAPLAND, 0, out[i][2])
-    out += [(FETCH, 0, "")] * fetches
+    out += [(FETCH, 0, "")] * fetches + [(LAND, 0, "")] * colorless
 
     spells = [c for c in deck if c[0] == SPELL]
     ngold = round(gold * len(spells)) if n > 1 else 0

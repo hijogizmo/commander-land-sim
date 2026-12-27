@@ -236,3 +236,9 @@ fieldset label.wide select { grid-column: 1; grid-row: auto; }
 select:disabled, input:disabled { opacity: 0.45; }
 .deckpresets { margin: 0 0 14px; }
 fieldset label[hidden] { display: none; }
+
+/* MDFCs, Moxes and rituals */
+details.more { margin: 0 0 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+details.more summary { margin-bottom: 12px; }
+details.more .hint { margin: 0 0 12px; }
+.k-land.c-C { --kind: #b8b0a8; }
