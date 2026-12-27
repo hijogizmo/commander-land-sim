@@ -288,7 +288,8 @@ def best_first(fits, mana):
 def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
          cmdr_pips=2, tap_policy="smart", ramp_thins=True, search_rng=None,
          mdfc_land_until=99, mdfc_smart=True, chrome_until=4, diamond_spare=1,
-         ritual_policy="commander", cmdr_removed=False, fit="biggest"):
+         ritual_policy="commander", cmdr_removed=False, fit="biggest",
+         cmdr_mana=0, cmdr_draw=0, cmdr_cast_draw=0, removed_after=0):
     """One goldfish game. colors=True (added for the Sol Ring episode) adds a
     simple color rule: Sol Ring makes colorless mana, everything else makes
     colored mana. Your commander needs cmdr_pips colored mana, every other
@@ -348,16 +349,29 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
       best     look at every combination of spells in your hand and go for the
                one that uses the most mana this turn. With 6 mana and a 5, a
                4 and a 2 in hand that's the 4 and the 2. If there's a tie it
-               casts the most expensive card first."""
+               casts the most expensive card first.
+
+    What your commander does (added for bonus video 9). All 0 by default: a
+    commander that only costs mana, as in every earlier video.
+      cmdr_mana       extra mana every turn, starting the turn after you cast
+                      it (it has to untap first, like a mana dork)
+      cmdr_draw       extra cards every turn, starting the turn after you
+                      cast it (like a draw engine)
+      cmdr_cast_draw  cards you draw whenever you cast a real spell with your
+                      commander out, from the turn you cast it
+    removed_after: with cmdr_removed, how many turns after the first cast the
+    removal comes. 0 is right away, before a cmdr_mana or cmdr_draw commander
+    has done anything.
+    out["cmdr_paid"] is the part of "spent" that went into your commander."""
     hand = list(hand)
     lib = list(lib)
     st = dict(pos=0, lands=0, rocks=0, dorks_ready=0, dorks_new=0, engines=0,
               engines_new=0, cmdr=None, spent=0, other=0, wasted=0, drawn=0,
               discards=0, missed=0, played=False, avail=0, t=0, cast=0,
-              sol=0, cavail=0, tapped=0, amber=0, first=None, back=None)
+              sol=0, cavail=0, tapped=0, amber=0, first=None, back=None, cmdr_paid=0)
     out = {k: [] for k in ("lands", "mana", "spent", "wasted", "drawn", "gas",
                            "discards", "missed", "empty", "cast", "idle", "dead",
-                           "land_draws")}
+                           "land_draws", "cmdr_paid")}
     st["land_draws"] = 0
     st["thinned"] = 0
     st["mdfc_land"] = 0
@@ -465,6 +479,7 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         if st["cmdr"] is None and can_pay(cost, need):
             spend(cost, need)
             st["spent"] += cost
+            st["cmdr_paid"] += cost
             st["cmdr"] = st["t"]
             if st["first"] is None:
                 st["first"] = st["t"]
@@ -645,6 +660,9 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         if c[0] == VALUE:
             draw(1)
             land_drop()
+        if cmdr_cast_draw and st["cmdr"] is not None:
+            draw(cmdr_cast_draw)
+            land_drop()
         return True
 
     def need_cards():
@@ -656,8 +674,10 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         st["engines"] += st["engines_new"]
         st["dorks_new"] = st["engines_new"] = 0
         st["played"] = False
-        draw(1 + st["engines"])
-        st["avail"] = st["lands"] + st["rocks"] + st["dorks_ready"]
+        cmdr_on = st["cmdr"] is not None      # out since an earlier turn
+        draw(1 + st["engines"] + (cmdr_draw if cmdr_on else 0))
+        extra = cmdr_mana if cmdr_on else 0
+        st["avail"] = st["lands"] + st["rocks"] + st["dorks_ready"] + extra
         if st["cmdr"] is not None:
             st["avail"] += st["amber"]
         st["cavail"] = st["avail"] - 2 * st["sol"]
@@ -690,7 +710,7 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
             land_drop(kind)
             # Mana you have this turn before casting anything (tapped land
             # not counted).
-            st["mana_now"] = (st["lands"] - st["tapped"] + st["rocks"] + st["dorks_ready"]
+            st["mana_now"] = (st["lands"] - st["tapped"] + st["rocks"] + st["dorks_ready"] + extra
                               + (st["amber"] if st["cmdr"] is not None else 0))
             main_phase()
             return st["spent"] + st["other"]
@@ -719,7 +739,8 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
             if run_turn(TAPLAND) < got_untapped:
                 restore()
                 run_turn(LAND)
-        if cmdr_removed and st["first"] == t:
+        if (cmdr_removed and st["first"] is not None and st["back"] is None
+                and t == st["first"] + removed_after):
             st["cmdr"] = None
         if not st["played"]:
             st["missed"] += 1
@@ -748,6 +769,7 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         out["missed"].append(st["missed"])
         out["cast"].append(st["cast"])
         out["land_draws"].append(st["land_draws"])
+        out["cmdr_paid"].append(st["cmdr_paid"])
     out["thinned"] = st["thinned"]
     out["mdfc_land"] = st["mdfc_land"]
     out["mdfc_spell"] = st["mdfc_spell"]
