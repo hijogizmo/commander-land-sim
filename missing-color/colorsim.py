@@ -104,7 +104,8 @@ def even_split(k, colors, weight=None):
 
 
 def color_deck(deck, colors="GU", duals=6, split=None, gold=0.1, double=0.25,
-               ramp_color=None, draw_color=None, seed=0, tapped=0, fetches=0, pairs=0):
+               ramp_color=None, draw_color=None, seed=0, tapped=0, fetches=0, pairs=0,
+               colorless=0):
     """Give curve.build_deck's 99 cards colors.
 
     colors      the commander's colors, e.g. "GU"
@@ -124,6 +125,8 @@ def color_deck(deck, colors="GU", duals=6, split=None, gold=0.1, double=0.25,
     pairs       two-color duals, spread evenly over your color pairs (added
                 for the web page, off by default). The basics top up the
                 colors that have fewest.
+    colorless   lands that only make colorless mana (added for the web page,
+                off by default). They come out of the basics.
     """
     n = len(colors)
     split = list(split or [1] * n)
@@ -143,7 +146,7 @@ def color_deck(deck, colors="GU", duals=6, split=None, gold=0.1, double=0.25,
         return out
 
     lands = [c for c in deck if c[0] == LAND]
-    if duals + pairs + fetches > len(lands):
+    if duals + pairs + fetches + colorless > len(lands):
         raise ValueError("more duals and fetchlands than lands")
     if tapped > len(lands) - fetches:
         raise ValueError("more tapped lands than duals and basics")
@@ -153,9 +156,9 @@ def color_deck(deck, colors="GU", duals=6, split=None, gold=0.1, double=0.25,
         two = [order[i % len(order)] for i in range(pairs)]
         out += [(LAND, 0, p) for p in two]
         have = {col: sum(col in p for p in two) for col in colors}
-        basics = even_split(len(lands) - len(out) - fetches, colors, have)
+        basics = even_split(len(lands) - len(out) - fetches - colorless, colors, have)
     else:
-        basics = deal_out(len(lands) - duals - fetches)
+        basics = deal_out(len(lands) - duals - fetches - colorless)
     out += [(LAND, 0, col) for col in basics]
     if tapped:
         # Duals first, then basics taking turns between the colors.
@@ -168,7 +171,7 @@ def color_deck(deck, colors="GU", duals=6, split=None, gold=0.1, double=0.25,
                     order.append(by_col[col].pop(0))
         for i in order[:tapped]:
             out[i] = (TAPLAND, 0, out[i][2])
-    out += [(FETCH, 0, "")] * fetches
+    out += [(FETCH, 0, "")] * fetches + [(LAND, 0, "")] * colorless
     spells = [c for c in deck if c[0] == SPELL]
     ngold = round(gold * len(spells)) if n > 1 else 0
     labels = [colors] * ngold + deal_out(len(spells) - ngold)

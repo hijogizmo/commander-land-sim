@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Commander Deck Simulator</title>
-<meta name="claude:search" content="A Magic: The Gathering Commander deck simulator that plays thousands of goldfish games in the browser. Enter lands, ramp, card draw, average mana value or a full mana curve, two-color duals and commander cost to see mana by turn and when the commander gets cast, or build an opening seven and see whether to keep it or mulligan. Dark theme with line charts and side-by-side comparisons.">
+<meta name="claude:search" content="A Magic: The Gathering Commander deck simulator that plays thousands of goldfish games in the browser. Enter lands, ramp, card draw, average mana value or a full mana curve, two-color duals, MDFCs, Moxes, rituals and commander cost to see mana by turn and when the commander gets cast, or build an opening seven and see whether to keep it or mulligan. Dark theme with line charts and side-by-side comparisons.">
 <meta name="description" content="Play thousands of simulated games with your Commander deck. See how lands, ramp, card draw and your curve change how fast you cast your commander, or test an opening hand: keep or mulligan? Runs in your browser.">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <header class="top">
@@ -79,6 +79,35 @@
           <option value="CC">Heavy: half need two of a color</option>
           <option value="CCC">Very heavy: half need up to three</option>
         </select></label>
+      <label>Colorless lands <small>War Room, Reliquary Tower. They come out of your basics</small>
+        <input name="colorless" type="number" min="0" max="50" step="1" value="0" disabled></label>
+      <details class="more">
+        <summary>MDFCs, Moxes and rituals</summary>
+        <p class="hint" data-hint="extras">Count these on top of your lands and ramp. For now they only work with colors off.</p>
+        <label>MDFCs <small>spell on one side, land on the other</small>
+          <input name="mdfcs" type="number" min="0" max="40" step="1" value="0"></label>
+        <label>Mana value of their spell side
+          <input name="mdfcmv" type="number" min="1" max="9" step="1" value="3"></label>
+        <label class="wide">Their land side
+          <select name="mdfcside">
+            <option value="t" selected>Enters tapped</option>
+            <option value="u">Can enter untapped (pay 3 life)</option>
+          </select></label>
+        <label>Chrome Mox <small>exiles a card from your hand</small>
+          <input name="f-chrome" type="number" min="0" max="20" step="1" value="0"></label>
+        <label>Mox Diamond <small>discards a land</small>
+          <input name="f-diamond" type="number" min="0" max="20" step="1" value="0"></label>
+        <label>Mox Amber <small>needs your commander out</small>
+          <input name="f-amber" type="number" min="0" max="20" step="1" value="0"></label>
+        <label>Mox with no drawback <small>like Mox Opal once it's on</small>
+          <input name="f-mox" type="number" min="0" max="20" step="1" value="0"></label>
+        <label>Lotus Petal <small>0 mana for 1, once</small>
+          <input name="f-petal" type="number" min="0" max="20" step="1" value="0"></label>
+        <label>Dark Ritual <small>1 mana for 3, once</small>
+          <input name="f-ritual" type="number" min="0" max="20" step="1" value="0"></label>
+        <label>Seething Song <small>3 mana for 5, once</small>
+          <input name="f-song" type="number" min="0" max="20" step="1" value="0"></label>
+      </details>
     </fieldset>
 
     <fieldset class="deck" data-deck="B" hidden>
@@ -131,6 +160,35 @@
           <option value="CC">Heavy: half need two of a color</option>
           <option value="CCC">Very heavy: half need up to three</option>
         </select></label>
+      <label>Colorless lands <small>War Room, Reliquary Tower. They come out of your basics</small>
+        <input name="colorless" type="number" min="0" max="50" step="1" value="0" disabled></label>
+      <details class="more">
+        <summary>MDFCs, Moxes and rituals</summary>
+        <p class="hint" data-hint="extras">Count these on top of your lands and ramp. For now they only work with colors off.</p>
+        <label>MDFCs <small>spell on one side, land on the other</small>
+          <input name="mdfcs" type="number" min="0" max="40" step="1" value="0"></label>
+        <label>Mana value of their spell side
+          <input name="mdfcmv" type="number" min="1" max="9" step="1" value="3"></label>
+        <label class="wide">Their land side
+          <select name="mdfcside">
+            <option value="t" selected>Enters tapped</option>
+            <option value="u">Can enter untapped (pay 3 life)</option>
+          </select></label>
+        <label>Chrome Mox <small>exiles a card from your hand</small>
+          <input name="f-chrome" type="number" min="0" max="20" step="1" value="0"></label>
+        <label>Mox Diamond <small>discards a land</small>
+          <input name="f-diamond" type="number" min="0" max="20" step="1" value="0"></label>
+        <label>Mox Amber <small>needs your commander out</small>
+          <input name="f-amber" type="number" min="0" max="20" step="1" value="0"></label>
+        <label>Mox with no drawback <small>like Mox Opal once it's on</small>
+          <input name="f-mox" type="number" min="0" max="20" step="1" value="0"></label>
+        <label>Lotus Petal <small>0 mana for 1, once</small>
+          <input name="f-petal" type="number" min="0" max="20" step="1" value="0"></label>
+        <label>Dark Ritual <small>1 mana for 3, once</small>
+          <input name="f-ritual" type="number" min="0" max="20" step="1" value="0"></label>
+        <label>Seething Song <small>3 mana for 5, once</small>
+          <input name="f-song" type="number" min="0" max="20" step="1" value="0"></label>
+      </details>
     </fieldset>
   </div>
 
@@ -196,12 +254,14 @@
     <legend>Your opening seven</legend>
     <p class="hint">Pick each card. "Any nonland card" is a random card from your deck that isn't a land.
       With colors ticked below, you pick lands by color, and "Card you can cast" or "Card you can't cast" is a random card
-      that your lands can or can't pay the colors for. With colors, random cards are never rocks or land searches, which would fix a missing color.</p>
+      that your lands can or can't pay the colors for. With colors, random cards are never rocks or land searches, which would fix a missing color.
+      Without colors you can also pick MDFCs, Moxes and rituals. Your deck always has at least the ones in your hand.</p>
     <div class="presets">
       <span>Hands from the videos:</span>
       <button type="button" data-lands="2" data-cards="">Two lands</button>
       <button type="button" data-lands="3" data-cards="4,5,6,7">Three lands, nothing before turn 4</button>
       <button type="button" data-lands="1" data-cards="sol">One land and Sol Ring</button>
+      <button type="button" data-lands="2" data-cards="ritual">Two lands and Dark Ritual</button>
       <button type="button" data-lands="5" data-cards="">Five lands</button>
       <button type="button" data-lands="G,G,G" data-cards="" data-colors="GU" data-duals="6">Three Forests, no blue (Simic deck)</button>
     </div>
@@ -235,6 +295,35 @@
       <input name="twocolor" type="number" min="0" max="50" step="1" value="0" disabled></label>
     <label>Lands that make all your colors <small>Command Tower, City of Brass</small>
       <input name="duals" type="number" min="0" max="50" step="1" value="0" disabled></label>
+    <label>Colorless lands <small>War Room, Reliquary Tower. They come out of your basics</small>
+      <input name="colorless" type="number" min="0" max="50" step="1" value="0" disabled></label>
+    <details class="more">
+      <summary>MDFCs, Moxes and rituals</summary>
+      <p class="hint" data-hint="extras">Count these on top of your lands and ramp. For now they only work with colors off.</p>
+      <label>MDFCs <small>spell on one side, land on the other</small>
+        <input name="mdfcs" type="number" min="0" max="40" step="1" value="0"></label>
+      <label>Mana value of their spell side
+        <input name="mdfcmv" type="number" min="1" max="9" step="1" value="3"></label>
+      <label class="wide">Their land side
+        <select name="mdfcside">
+          <option value="t" selected>Enters tapped</option>
+          <option value="u">Can enter untapped (pay 3 life)</option>
+        </select></label>
+      <label>Chrome Mox <small>exiles a card from your hand</small>
+        <input name="f-chrome" type="number" min="0" max="20" step="1" value="0"></label>
+      <label>Mox Diamond <small>discards a land</small>
+        <input name="f-diamond" type="number" min="0" max="20" step="1" value="0"></label>
+      <label>Mox Amber <small>needs your commander out</small>
+        <input name="f-amber" type="number" min="0" max="20" step="1" value="0"></label>
+      <label>Mox with no drawback <small>like Mox Opal once it's on</small>
+        <input name="f-mox" type="number" min="0" max="20" step="1" value="0"></label>
+      <label>Lotus Petal <small>0 mana for 1, once</small>
+        <input name="f-petal" type="number" min="0" max="20" step="1" value="0"></label>
+      <label>Dark Ritual <small>1 mana for 3, once</small>
+        <input name="f-ritual" type="number" min="0" max="20" step="1" value="0"></label>
+      <label>Seething Song <small>3 mana for 5, once</small>
+        <input name="f-song" type="number" min="0" max="20" step="1" value="0"></label>
+    </details>
   </fieldset>
 
   <div class="controls">
@@ -313,6 +402,14 @@
     <li>Two-color duals are spread over your color pairs so every color gets about the same number. In a two-color deck
       they do the same as a land that makes all your colors. In three or more colors they don't, so put a Watery Grave under duals
       and a Command Tower under all your colors. Count a tri-land as a dual, unless you play exactly its three colors.</li>
+    <li>Colorless lands enter untapped and pay for anything except colored mana. They take the place of basics.</li>
+    <li>MDFCs, Moxes and rituals take spell slots, so cut your land count yourself if you swap lands for them. They only work with colors off for now,
+      so the results don't say how much they help or hurt your colors.</li>
+    <li>MDFCs: you play one as a land when you have no other land for the turn and fewer than six lands out, or a tapped one on a turn where it costs you nothing.
+      Once you're set for six lands, you cast it as a spell. It counts as a land when you decide to keep a hand. The 3 life isn't counted.</li>
+    <li>Moxes come down as soon as you can pay their price, and count like a 2-mana rock when you decide to keep a hand.
+      You only play Chrome Mox in the first four turns, and Mox Diamond when you have a spare land. Rituals are held until they get your commander out,
+      or after that, until all of their mana goes into spells.</li>
     <li>Testing a hand with colors uses the recipe from the missing color video: one spell in ten needs all your colors, and spells are always "normal".</li>
     <li>Colors are optional. With none ticked, any land pays for anything. With colors, every spell needs colored mana:
       your basics are split evenly between your colors, rocks cost generic mana, other ramp is green if you play green, and card draw is blue if you play blue.
@@ -334,7 +431,7 @@
     Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.</p>
 </footer>
 
-<script src="sim.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="sim.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

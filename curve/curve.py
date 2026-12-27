@@ -161,11 +161,13 @@ def tilt(k, n):
     return out
 
 
-def curve_for(avg, lands=36, ramp=None, draw=None):
-    """Spell curve that puts the deck's nonland average mana value at avg."""
+def curve_for(avg, lands=36, ramp=None, draw=None, mdfcs=0, mdfc_mv=3):
+    """Spell curve that puts the deck's nonland average mana value at avg.
+    MDFCs (added for the web page) count as nonland cards with their spell
+    side's mana value."""
     fixed = [(k, n) for k, n in list((ramp or {}).items()) + list((draw or {}).items())]
-    nfix = sum(n for _, n in fixed)
-    mvfix = sum(COST[k] * n for k, n in fixed)
+    nfix = sum(n for _, n in fixed) + mdfcs
+    mvfix = sum(COST[k] * n for k, n in fixed) + mdfcs * mdfc_mv
     nspell = 99 - lands - nfix
     want = avg * (99 - lands) - mvfix          # total MV the spells must have
     lo, hi = -4.0, 4.0
