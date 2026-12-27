@@ -136,4 +136,5 @@ if __name__ == "__main__":
           "Mana on spells leaves out your commander's own cost.\n")
     print(f"{'':32}" + "".join(f"{h:>14}" for h, _ in cols))
     for label, key, fmt in ROWS:
-        print(f"{label:32}" + "".join(f"{fmt.format(r[key]):>14}" for _, r in cols))
+        cells = ["never" if key == "cmdr_turn" and r["never"] else fmt.format(r[key]) for _, r in cols]
+        print(f"{label:32}" + "".join(f"{c:>14}" for c in cells))
