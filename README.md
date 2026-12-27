@@ -136,6 +136,16 @@ cd curve-shape
 python3 shape.py deck --curve 6 9 6 0 9 8 7 0
 ```
 
+## New: the deck template
+
+The [`template/`](template/) folder has the code behind our deck template video: how many lands, ramp and draw to play,
+from everything we found so far. Tell it your commander's cost and colors, or play your own numbers next to the template:
+
+```
+cd template
+python3 template.py deck --commander 4 --colors GUR
+```
+
 ## Bonus: can you cast a 5-drop commander on turn 3?
 
 Our "You asked, we answered" videos take a deck question from the comments and simulate it. The
