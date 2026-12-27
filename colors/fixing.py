@@ -46,43 +46,26 @@ sys.path.insert(0, os.path.join(HERE, "..", "curve"))
 sys.path.insert(0, os.path.join(HERE, "..", "missing-color"))
 from curve import (CULT, DORK, DRAWS, GROWTH, LAND, ROCK, SOL, SPELL,  # noqa: E402
                    TAPLAND, Tally, avg_mv, build_deck, curve_for, draw_mix, ramp_mix)
-from colorsim import (TURNS, is_land, mulligan, pay_plan, play)  # noqa: E402
+from colorsim import (FETCH, TURNS, even_split, is_land, mulligan, pair_order,  # noqa: E402
+                      pay_plan, play)
 
 PIPS = ("single", "normal", "CC", "CCC")
 
 
-def pair_order(colors):
-    """Every pair of your colors, ordered so that the first k pairs give
-    each color as even a share as they can."""
-    pairs = [a + b for i, a in enumerate(colors) for b in colors[i + 1:]]
-    out, count = [], {c: 0 for c in colors}
-    while pairs:
-        best = min(pairs, key=lambda p: (max(count[p[0]], count[p[1]]) + 1,
-                                          count[p[0]] + count[p[1]], pairs.index(p)))
-        pairs.remove(best)
-        out.append(best)
-        for c in best:
-            count[c] += 1
-    return out
-
-
-def even_split(k, colors, weight=None):
-    """k basics spread over colors as evenly as they go. weight: how many
-    sources each color already has from duals (the basics top up the
-    colors that have fewest)."""
-    have = dict(weight or {c: 0 for c in colors})
-    out = []
-    for _ in range(k):
-        c = min(colors, key=lambda c: (have[c], colors.index(c)))
-        have[c] += 1
-        out.append(c)
-    return out
-
-
 def color_deck(deck, colors="GUR", tower=1, duals=0, tapped_duals=0, pips="normal",
-               gold=0.1, ramp_color=None, draw_color=None, seed=0):
+               gold=0.1, ramp_color=None, draw_color=None, seed=0, fetches=0,
+               more_tapped=0, cap_pips=False):
     """Give curve.build_deck's 99 cards a mana base and pips (see the top of
-    the file)."""
+    the file).
+
+    Added for the web page (off by default, so episode 11's decks don't change):
+    fetches      lands that are fetchlands. They come out of the basics.
+    more_tapped  lands that enter tapped besides the tapped duals: tower lands
+                 first, then basics, one color after another.
+    cap_pips     a two-color card that costs 1 needs one pip, not two. Without
+                 it such a card can't exist in Magic, and playing one taps
+                 nearly all your mana. Episode 11's decks have none at 36
+                 lands and 8 ramp, and one or two at some other counts."""
     n = len(colors)
     if pips not in PIPS:
         raise ValueError(f"pips must be one of {PIPS}")
@@ -92,7 +75,7 @@ def color_deck(deck, colors="GUR", tower=1, duals=0, tapped_duals=0, pips="norma
     lands = [c for c in deck if c[0] == LAND]
     if n == 1:
         tower, duals, tapped_duals = 0, 0, 0
-    if tower + duals + tapped_duals > len(lands):
+    if tower + duals + tapped_duals + fetches > len(lands):
         raise ValueError("more fixing lands than lands")
     order = pair_order(colors)
     out = [(LAND, 0, colors)] * tower
@@ -109,7 +92,17 @@ def color_deck(deck, colors="GUR", tower=1, duals=0, tapped_duals=0, pips="norma
         for col in c[2]:
             if c[2] != colors:
                 have[col] += 1
-    out += [(LAND, 0, col) for col in even_split(len(lands) - len(out), colors, have)]
+    basics = even_split(len(lands) - len(out) - fetches, colors, have)
+    if more_tapped > tower + len(basics):
+        raise ValueError("more tapped lands than lands that can be tapped")
+    out += [(LAND, 0, col) for col in basics]
+    # The tower lands sit at the front, the basics at the back. even_split
+    # deals the last basics out in turns, so taking them from the end keeps
+    # the tapped ones spread over the colors.
+    spots = list(range(tower)) + list(range(len(out) - 1, len(out) - 1 - len(basics), -1))
+    for i in spots[:more_tapped]:
+        out[i] = (TAPLAND, 0, out[i][2])
+    out += [(FETCH, 0, "")] * fetches
 
     spells = [c for c in deck if c[0] == SPELL]
     ngold = round(gold * len(spells)) if n > 1 else 0
@@ -133,6 +126,8 @@ def color_deck(deck, colors="GUR", tower=1, duals=0, tapped_duals=0, pips="norma
         for i in rng.sample(idx2, round(0.5 * len(idx2))):
             labels[i] = labels[i] * 2
         double(3, 0.5, 3)
+    if cap_pips:
+        labels = [lab[:c[1]] for c, lab in zip(spells, labels)]
     for c, lab in zip(spells, labels):
         out.append((SPELL, c[1], lab))
     for c in deck:

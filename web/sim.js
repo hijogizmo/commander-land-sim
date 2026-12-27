@@ -339,7 +339,31 @@
   // (the defaults the core videos used). searchRng: land search takes a
   // random basic (curve.py's search_rng, used by the hand videos).
 
-  function play(hand, lib, commander, turns, searchRng) {
+  // curve.py's best_first and colorsim.py's: sums[i][n] is true if some of the
+  // cards from i on cost exactly n together (n up to your mana).
+  function sumsFrom(mvs, mana) {
+    var sums = new Array(mvs.length + 1), i, n;
+    sums[mvs.length] = new Uint8Array(mana + 1);
+    sums[mvs.length][0] = 1;
+    for (i = mvs.length - 1; i >= 0; i--) {
+      sums[i] = sums[i + 1].slice();
+      for (n = mvs[i]; n <= mana; n++) if (sums[i + 1][n - mvs[i]]) sums[i][n] = 1;
+    }
+    return sums;
+  }
+  // The most expensive card that is part of a combination using as much of
+  // your mana as possible. fits: cards you can afford, most expensive first.
+  function bestFirst(fits, mana) {
+    var mvs = fits.map(mvOf), sums = sumsFrom(mvs, mana), top = mana;
+    while (!sums[0][top]) top--;
+    for (var i = 0; i < fits.length; i++) {
+      if (top >= mvs[i] && sums[i + 1][top - mvs[i]]) return fits[i];
+    }
+    return fits[0];
+  }
+
+  // fit: "biggest" or "best", which spell to cast next (see curve.py's play).
+  function play(hand, lib, commander, turns, searchRng, fit) {
     hand = hand.slice();
     lib = lib.slice();
     var st = { pos: 0, lands: 0, rocks: 0, dorksReady: 0, dorksNew: 0, engines: 0,
@@ -444,6 +468,9 @@
         // max by (cost, is value creature)
         if (mvOf(c) > mvOf(best) ||
             (mvOf(c) === mvOf(best) && kindOf(c) === VALUE && kindOf(best) !== VALUE)) best = c;
+      }
+      if (fit === "best" && fits.length > 1 && mvOf(best) < st.avail) {
+        best = bestFirst(sortedBy(fits, function (c) { return [-mvOf(c), kindOf(c) !== VALUE]; }), st.avail);
       }
       pay(best);
       st.spent += mvOf(best);
@@ -582,27 +609,43 @@
   // ------------------------------------------------------------- deck test
   // web/websim.py's deck_test. opts: lands, ramp, draw, commander, games,
   // seed, turns, avg (null = the typical curve), tapped, fetches, colors
-  // ("" = no colors, or like "GU"), duals. onProgress(done, games) now and then.
+  // ("" = no colors, or like "GU"), duals (lands that make every color),
+  // twoColor (lands that make two), pips, byCost (eight numbers, spells that
+  // cost 1 to 8+, instead of avg), fit ("biggest" or "best", default best with
+  // byCost). onProgress(done, games) now and then.
 
-  var SEARCH_SEED = 7919;
+  var SEARCH_SEED = { biggest: 7919, best: 1000 };
+
+  function byCostCurve(byCost, slots) {
+    var sum = 0, curve = {};
+    byCost.forEach(function (n, i) { sum += n; if (n) curve[i + 1] = n; });
+    if (byCost.length !== 8 || Math.min.apply(null, byCost) < 0 || sum !== slots) {
+      throw new Error("the curve needs eight numbers that add up to " + slots);
+    }
+    return curve;
+  }
 
   function deckTest(opts, onProgress) {
     var lands = opts.lands, commander = opts.commander;
     var games = opts.games || 20000, turns = opts.turns || TURNS;
     var tapped = opts.tapped || 0, fetches = opts.fetches || 0;
-    var colors = opts.colors || "", duals = opts.duals || 0;
+    var colors = opts.colors || "", duals = opts.duals || 0, twoColor = opts.twoColor || 0;
+    var pips = opts.pips || "normal", byCost = opts.byCost || null;
+    var fit = opts.fit || (byCost ? "best" : "biggest");
     var ramp = rampMix(opts.ramp), draw = drawMix(opts.draw);
     var avg = opts.avg == null ? null : opts.avg;
     var seed = opts.seed == null ? 1 : opts.seed;
-    var rng = new PyRandom(seed), search = new PyRandom(seed + SEARCH_SEED);
-    var curve = avg == null ? null : curveFor(avg, lands, ramp, draw);
+    var rng = new PyRandom(seed), search = new PyRandom(seed + SEARCH_SEED[fit]);
+    var curve = byCost ? byCostCurve(byCost, 99 - lands - opts.ramp - opts.draw) : avg == null ? null : curveFor(avg, lands, ramp, draw);
     var tally = new Tally(turns, commander), deck, m;
     if (colors) {
       deck = buildDeck(lands, ramp, draw, curve);
-      var cdeck = colorDeck(deck, colors, duals, tapped, fetches);
+      var twoTapped = colors.length > 1 ? Math.min(tapped, twoColor) : 0;
+      var cdeck = colorDeck(deck, colors, { tower: duals, duals: twoColor - twoTapped, tappedDuals: twoTapped,
+                                            moreTapped: tapped - twoTapped, fetches: fetches, pips: pips });
       while (tally.n < games) {
         m = colorMulligan(cdeck, rng, 0);
-        colorGame(tally, colorPlay(m.hand, m.lib, commander, colors, colors, turns, search), m.mulls);
+        colorGame(tally, colorPlay(m.hand, m.lib, commander, colors, colors, turns, search, fit), m.mulls);
         if (onProgress && tally.n % 1000 === 0) onProgress(tally.n, games);
       }
     } else if (tapped || fetches) {
@@ -612,20 +655,21 @@
       var pdeck = plainDeck(deck);
       while (tally.n < games) {
         m = colorMulligan(pdeck, rng, 0);
-        tally.game(colorPlay(m.hand, m.lib, commander, "", "*", turns, search), m.mulls);
+        tally.game(colorPlay(m.hand, m.lib, commander, "", "*", turns, search, fit), m.mulls);
         if (onProgress && tally.n % 1000 === 0) onProgress(tally.n, games);
       }
     } else {
       deck = buildDeck(lands, ramp, draw, curve);
       while (tally.n < games) {
         m = mulligan(deck, rng);
-        tally.game(play(m.hand, m.lib, commander, turns, search), m.mulls);
+        tally.game(play(m.hand, m.lib, commander, turns, search, fit), m.mulls);
         if (onProgress && tally.n % 2000 === 0) onProgress(tally.n, games);
       }
     }
     var r = tally.result();
     r.lands = lands; r.commander = commander; r.turns = turns;
     r.tapped = tapped; r.fetches = fetches; r.colors = colors; r.duals = colors ? duals : 0;
+    r.two_color = colors ? twoColor : 0; r.pips = pips; r.fit = fit;
     r.avg = Math.round(avgMv(deck) * 1000) / 1000;
     r.target = avg;
     var parts = [];
@@ -711,45 +755,90 @@
     return true;
   }
 
-  function colorDeck(deck, colors, duals, tapped, fetches, split) {
+  // colorsim.pair_order: every pair of your colors, ordered so that the first
+  // k pairs give each color as even a share as they can.
+  function pairOrder(colors) {
+    var pairs = [], out = [], count = {}, i, j;
+    for (i = 0; i < colors.length; i++) {
+      count[colors[i]] = 0;
+      for (j = i + 1; j < colors.length; j++) pairs.push(colors[i] + colors[j]);
+    }
+    while (pairs.length) {
+      var best = minBy(pairs, function (p) {
+        return [Math.max(count[p[0]], count[p[1]]) + 1, count[p[0]] + count[p[1]], pairs.indexOf(p)];
+      });
+      remove(pairs, best);
+      out.push(best);
+      count[best[0]]++; count[best[1]]++;
+    }
+    return out;
+  }
+
+  // colorsim.even_split: k basics, topping up the colors that have fewest.
+  function evenSplit(k, colors, weight) {
+    var have = Object.assign({}, weight), out = [], cols = colors.split("");
+    for (var i = 0; i < k; i++) {
+      var c = minBy(cols, function (c) { return [have[c], colors.indexOf(c)]; });
+      have[c]++;
+      out.push(c);
+    }
+    return out;
+  }
+
+  function zeroCount(colors) {
+    var have = {};
+    colors.split("").forEach(function (c) { have[c] = 0; });
+    return have;
+  }
+  // The first k two-color duals (after skipping some), counted into have.
+  function dealPairs(k, skip, colors, have) {
+    var order = pairOrder(colors), out = [];
+    for (var i = 0; i < k; i++) {
+      var p = order[(skip + i) % order.length];
+      out.push(p);
+      if (p !== colors) { have[p[0]]++; have[p[1]]++; }
+    }
+    return out;
+  }
+  function countLands(deck) {
+    return deck.filter(function (c) { return kindOf(c) === LAND; }).length;
+  }
+  // The deck's nonland cards with their colors (labels: one per spell).
+  function addNonlands(out, deck, labels, rampColor, drawColor) {
+    var j = 0;
+    deck.forEach(function (c) { if (kindOf(c) === SPELL) out.push(cc("spell", mvOf(c), labels[j++])); });
+    deck.forEach(function (c) {
+      var k = kindOf(c), name = KIND_NAME[k];
+      if (k === SOL || k === ROCK) out.push(cc(name, mvOf(c), ""));
+      else if (k === DORK || k === GROWTH || k === CULT) out.push(cc(name, mvOf(c), rampColor));
+      else if (DRAWS.indexOf(k) >= 0) out.push(cc(name, mvOf(c), drawColor));
+    });
+    if (out.length !== deck.length) throw new Error("lost a card");
+    return out;
+  }
+
+  // missing-color/colorsim.py's color_deck, for the hand test. duals make
+  // every color, pairs make two.
+  function handColorDeck(deck, colors, duals, pairs) {
     var n = colors.length, gold = 0.1, dbl = 0.25, i;
-    split = split || colors.split("").map(function () { return 1; });
-    var rampColor = colors[0], drawColor = colors[n - 1];
     var rng = new PyRandom(0);
-    var wsum = split.reduce(function (a, b) { return a + b; }, 0);
     function dealOut(k) {
-      var raw = split.map(function (w) { return k * w / wsum; });
-      var got = raw.map(Math.floor), left = k - got.reduce(function (a, b) { return a + b; }, 0);
-      var idx = [];
-      for (var i = 0; i < n; i++) idx.push([raw[i] - got[i], i]);
-      // sorted(..., key=remainder, reverse=True) keeps ties in order
-      idx.sort(function (a, b) { return b[0] - a[0] || a[1] - b[1]; });
-      for (var j = 0; j < left; j++) got[idx[j][1]]++;
-      var out = [];
-      for (var c = 0; c < n; c++) for (var g = 0; g < got[c]; g++) out.push(colors[c]);
+      // split evenly, largest remainder first (all equal: in color order)
+      var out = [], each = Math.floor(k / n), left = k - each * n;
+      for (var c = 0; c < n; c++) for (var g = 0; g < each + (c < left ? 1 : 0); g++) out.push(colors[c]);
       return out;
     }
-    var nLands = deck.filter(function (c) { return kindOf(c) === LAND; }).length;
-    if (duals + fetches > nLands) throw new Error("more duals and fetchlands than lands");
-    if (tapped > nLands - fetches) throw new Error("more tapped lands than duals and basics");
-    var out = [];
+    var nLands = countLands(deck);
+    if (duals + pairs > nLands) throw new Error("more duals than lands");
+    var out = [], basics;
     for (i = 0; i < duals; i++) out.push(cc(C_LAND, 0, colors));
-    var basics = dealOut(nLands - duals - fetches);
+    if (pairs) {
+      // Unlike colorDeck, a two-color deck's pairs count here too (it makes no difference).
+      var have = zeroCount(colors);
+      dealPairs(pairs, 0, colors, have).forEach(function (p) { out.push(cc(C_LAND, 0, p)); });
+      basics = evenSplit(nLands - out.length, colors, have);
+    } else basics = dealOut(nLands - duals);
     basics.forEach(function (col) { out.push(cc(C_LAND, 0, col)); });
-    if (tapped) {
-      // Duals first, then basics taking turns between the colors.
-      var order = [], byCol = {}, cols = colors.split("");
-      for (i = 0; i < duals; i++) order.push(i);
-      cols.forEach(function (col) {
-        byCol[col] = [];
-        basics.forEach(function (b, j) { if (b === col) byCol[col].push(duals + j); });
-      });
-      while (cols.some(function (col) { return byCol[col].length; })) {
-        cols.forEach(function (col) { if (byCol[col].length) order.push(byCol[col].shift()); });
-      }
-      order.slice(0, tapped).forEach(function (j) { out[j] = cc(C_TAP, 0, out[j].c); });
-    }
-    for (i = 0; i < fetches; i++) out.push(cc(C_FETCH, 0, ""));
     var spells = deck.filter(function (c) { return kindOf(c) === SPELL; });
     var ngold = n > 1 ? pyRound(gold * spells.length) : 0;
     var labels = [];
@@ -759,15 +848,59 @@
     var singles = [];
     spells.forEach(function (c, j) { if (labels[j].length === 1 && mvOf(c) >= 3) singles.push(j); });
     rng.sample(singles, pyRound(dbl * singles.length)).forEach(function (j) { labels[j] = labels[j] + labels[j]; });
-    spells.forEach(function (c, j) { out.push(cc("spell", mvOf(c), labels[j])); });
-    deck.forEach(function (c) {
-      var k = kindOf(c), name = KIND_NAME[k];
-      if (k === SOL || k === ROCK) out.push(cc(name, mvOf(c), ""));
-      else if (k === DORK || k === GROWTH || k === CULT) out.push(cc(name, mvOf(c), rampColor));
-      else if (DRAWS.indexOf(k) >= 0) out.push(cc(name, mvOf(c), drawColor));
-    });
-    if (out.length !== deck.length) throw new Error("lost a card");
-    return out;
+    return addNonlands(out, deck, labels, colors[0], colors[n - 1]);
+  }
+
+  // colors/fixing.py's color_deck, for the deck test. o: tower (lands that
+  // make every color), duals and tappedDuals (two colors), pips, fetches,
+  // moreTapped (tower lands first, then basics).
+  var PIPS = ["single", "normal", "CC", "CCC"];
+  function colorDeck(deck, colors, o) {
+    var n = colors.length, rng = new PyRandom(0), i, out = [];
+    if (PIPS.indexOf(o.pips) < 0) throw new Error("pips must be one of " + PIPS.join(", "));
+    var tower = n > 1 ? o.tower : 0, duals = n > 1 ? o.duals : 0, tappedDuals = n > 1 ? o.tappedDuals : 0;
+    var nLands = countLands(deck);
+    if (tower + duals + tappedDuals + o.fetches > nLands) throw new Error("more fixing lands than lands");
+    var have = zeroCount(colors);
+    for (i = 0; i < tower; i++) out.push(cc(C_LAND, 0, colors));
+    if (n > 1) {
+      dealPairs(duals, 0, colors, have).forEach(function (p) { out.push(cc(C_LAND, 0, p)); });
+      dealPairs(tappedDuals, duals, colors, have).forEach(function (p) { out.push(cc(C_TAP, 0, p)); });
+    }
+    var basics = evenSplit(nLands - out.length - o.fetches, colors, have);
+    if (o.moreTapped > tower + basics.length) throw new Error("more tapped lands than lands that can be tapped");
+    basics.forEach(function (col) { out.push(cc(C_LAND, 0, col)); });
+    var spots = [];
+    for (i = 0; i < tower; i++) spots.push(i);
+    for (i = 0; i < basics.length; i++) spots.push(out.length - 1 - i);
+    spots.slice(0, o.moreTapped).forEach(function (j) { out[j] = cc(C_TAP, 0, out[j].c); });
+    for (i = 0; i < o.fetches; i++) out.push(cc(C_FETCH, 0, ""));
+
+    var spells = deck.filter(function (c) { return kindOf(c) === SPELL; });
+    var ngold = n > 1 ? pyRound(0.1 * spells.length) : 0, labels = [];
+    for (i = 0; i < ngold; i++) {
+      labels.push(rng.sample(colors.split(""), 2)
+        .sort(function (a, b) { return colors.indexOf(a) - colors.indexOf(b); }).join(""));
+    }
+    for (i = 0; i < spells.length - ngold; i++) labels.push(colors[i % n]);
+    rng.shuffle(labels);
+    function more(share, times, ok) {
+      var idx = [];
+      spells.forEach(function (c, j) { if (labels[j].length === 1 && ok(mvOf(c))) idx.push(j); });
+      rng.sample(idx, pyRound(share * idx.length)).forEach(function (j) {
+        labels[j] = new Array(times + 1).join(labels[j]);
+      });
+    }
+    if (o.pips === "normal") more(0.25, 2, function (mv) { return mv >= 3; });
+    else if (o.pips === "CC") more(0.5, 2, function (mv) { return mv >= 2; });
+    else if (o.pips === "CCC") {
+      more(0.5, 2, function (mv) { return mv === 2; });
+      more(0.5, 3, function (mv) { return mv >= 3; });
+    }
+    // fixing.py's cap_pips: a two-color card that costs 1 needs one pip.
+    spells.forEach(function (c, j) { labels[j] = labels[j].slice(0, mvOf(c)); });
+    return addNonlands(out, deck, labels, has(colors, "G") ? "G" : colors[0],
+                       has(colors, "U") ? "U" : colors[n - 1]);
   }
 
   // colorsim.plain_deck: no colors, the same games as curve.py.
@@ -782,7 +915,11 @@
   }
 
   // colorsim.pay_plan: which sources pay for the pips plus generic mana.
-  function payPlan(pool, need, generic) {
+  // later: pips of spells you still want to cast this turn. Sources for those
+  // stay untapped.
+  function payPlan(pool, need, generic, later) {
+    var ours = need.length;
+    if (later) need += later;
     if (need.length + generic > pool.length) return null;
     var match = new Map(), i, j;            // pool index -> pip index
     if (need.length) {
@@ -822,11 +959,39 @@
         return [pool[j].length, -sum];
       });
     }
-    return Array.from(match.keys()).concat(rest.slice(0, generic));
+    return Array.from(match.keys()).filter(function (j) { return match.get(j) < ours; }).concat(rest.slice(0, generic));
+  }
+
+  // colorsim.best_first: bestFirst with colors. Only combinations your
+  // sources can pay for, pips and all, count. Returns [card, pips of the rest
+  // of the combination].
+  function colorBestFirst(fits, pool) {
+    var mvs = fits.map(function (c) { return c.mv; }), sums = sumsFrom(mvs, pool.length);
+    function find(i, left, need, generic) {
+      for (var j = i; j < fits.length; j++) {
+        var c = fits[j];
+        if (j > i && c === fits[j - 1]) continue;      // same card, same answer
+        if (c.mv > left || !sums[j + 1][left - c.mv]) continue;
+        var n = need + c.c, g = generic + c.mv - c.c.length;
+        if (c.mv === left) {
+          if (payPlan(pool, n, g) !== null) return [c];
+        } else {
+          var more = find(j + 1, left - c.mv, n, g);
+          if (more !== null) return [c].concat(more);
+        }
+      }
+      return null;
+    }
+    for (var total = pool.length; total > 0; total--) {
+      if (!sums[0][total]) continue;
+      var combo = find(0, total, "", 0);
+      if (combo !== null) return [combo[0], combo.slice(1).map(function (c) { return c.c; }).join("")];
+    }
+    return [fits[0], ""];
   }
 
   // colorsim.play: one goldfish game with colors (and tapped lands, fetchlands).
-  function colorPlay(hand, lib, commander, cmdrColors, deckColors, turns, searchRng) {
+  function colorPlay(hand, lib, commander, cmdrColors, deckColors, turns, searchRng, fit) {
     hand = hand.slice(); lib = lib.slice();
     var perm = [], pool = [], newDorks = [];
     var st = { pos: 0, cmdr: null, spent: 0, other: 0, wasted: 0, drawn: 0, discards: 0,
@@ -907,11 +1072,11 @@
       if (c.k !== C_TAP) pool.push(c.c);
     }
     function canPay(card) { return payPlan(pool, card.c, card.mv - card.c.length) !== null; }
-    function spend(cost, need) {
-      payPlan(pool, need, cost - need.length).sort(function (a, b) { return b - a; })
+    function spend(cost, need, later) {
+      payPlan(pool, need, cost - need.length, later).sort(function (a, b) { return b - a; })
         .forEach(function (j) { pool.splice(j, 1); });
     }
-    function pay(card) { remove(hand, card); spend(card.mv, card.c); }
+    function pay(card, later) { remove(hand, card); spend(card.mv, card.c, later); }
     function first(kind) {
       for (var i = 0; i < hand.length; i++) if (hand[i].k === kind && canPay(hand[i])) return hand[i];
       return null;
@@ -965,8 +1130,12 @@
     function trySpell() {
       var fits = castable();
       if (!fits.length) return false;
-      var c = maxBy(fits, function (c) { return [c.mv, c.k === "value"]; });
-      pay(c); st.spent += c.mv; st.cast++;
+      var c = maxBy(fits, function (c) { return [c.mv, c.k === "value"]; }), later = "";
+      if (fit === "best" && fits.length > 1 && c.mv < pool.length) {
+        var plan = colorBestFirst(sortedBy(fits, function (c) { return [-c.mv, c.k !== "value"]; }), pool);
+        c = plan[0]; later = plan[1];
+      }
+      pay(c, later); st.spent += c.mv; st.cast++;
       if (c.k === "value") { draw(1); landDrop(); }
       return true;
     }
@@ -1236,8 +1405,8 @@
     var rng = new PyRandom(seed), search = new PyRandom(seed + 7919);
     var ramp = rampMix(opts.ramp), draw = drawMix(opts.draw);
     var avg = opts.avg == null ? null : opts.avg;
-    var deck = colorDeck(buildDeck(opts.lands, ramp, draw,
-      avg == null ? null : curveFor(avg, opts.lands, ramp, draw)), colors, opts.duals || 0, 0, 0);
+    var deck = handColorDeck(buildDeck(opts.lands, ramp, draw,
+      avg == null ? null : curveFor(avg, opts.lands, ramp, draw)), colors, opts.duals || 0, opts.twoColor || 0);
     var lands = opts.handColors || [];
     var cards = (opts.cards || []).map(parseColorCard);
     if (lands.length + cards.length > 7) throw new Error("more than seven cards");
@@ -1255,7 +1424,7 @@
     });
     return { deck_avg: Math.round(avgMv(plain) * 1000) / 1000, deck_lands: opts.lands,
              ramp: opts.ramp, draw: opts.draw, commander: commander, colors: colors,
-             duals: opts.duals || 0, already_mulled: !!opts.alreadyMulled, games: games,
+             duals: opts.duals || 0, pairs: opts.twoColor || 0, already_mulled: !!opts.alreadyMulled, games: games,
              keep: keep.result(), mulligan: mull.result() };
   }
 
@@ -1265,8 +1434,21 @@
     return fn(job.opts, onProgress);
   }
 
-  var api = { run: run, PyRandom: PyRandom, deckTest: deckTest, handTest: handTest, colorHandTest: colorHandTest, curveFor: curveFor,
+  var api = { run: run, PyRandom: PyRandom, deckTest: deckTest, handTest: handTest, pairOrder: pairOrder, colorHandTest: colorHandTest, curveFor: curveFor,
               rampMix: rampMix, drawMix: drawMix, buildDeck: buildDeck, avgMv: avgMv,
+              // How many spells cost 1, 2, ... 8+ in the deck you'd get with this average.
+              spellCounts: function (lands, ramp, draw, avg) {
+                var r = rampMix(ramp), d = drawMix(draw);
+                var deck = buildDeck(lands, r, d, avg == null ? null : curveFor(avg, lands, r, d));
+                return [1, 2, 3, 4, 5, 6, 7, 8].map(function (mv) {
+                  return deck.filter(function (c) { return c === card(SPELL, mv); }).length;
+                });
+              },
+              // Average mana value of a deck with this curve.
+              avgByCost: function (lands, ramp, draw, byCost) {
+                return avgMv(buildDeck(lands, rampMix(ramp), drawMix(draw), byCostCurve(byCost, 99 - lands - ramp - draw)));
+              },
+              PIPS: PIPS,
               typicalAvg: function (lands, ramp, draw) {
                 return avgMv(buildDeck(lands, rampMix(ramp), drawMix(draw), null));
               },

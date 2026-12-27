@@ -75,8 +75,36 @@ def makes(c, deck_colors):
 
 # ---------------------------------------------------------------- the deck
 
+def pair_order(colors):
+    """Every pair of your colors, ordered so that the first k pairs give
+    each color as even a share as they can."""
+    pairs = [a + b for i, a in enumerate(colors) for b in colors[i + 1:]]
+    out, count = [], {c: 0 for c in colors}
+    while pairs:
+        best = min(pairs, key=lambda p: (max(count[p[0]], count[p[1]]) + 1,
+                                          count[p[0]] + count[p[1]], pairs.index(p)))
+        pairs.remove(best)
+        out.append(best)
+        for c in best:
+            count[c] += 1
+    return out
+
+
+def even_split(k, colors, weight=None):
+    """k basics spread over colors as evenly as they go. weight: how many
+    sources each color already has from duals (the basics top up the
+    colors that have fewest)."""
+    have = dict(weight or {c: 0 for c in colors})
+    out = []
+    for _ in range(k):
+        c = min(colors, key=lambda c: (have[c], colors.index(c)))
+        have[c] += 1
+        out.append(c)
+    return out
+
+
 def color_deck(deck, colors="GU", duals=6, split=None, gold=0.1, double=0.25,
-               ramp_color=None, draw_color=None, seed=0, tapped=0, fetches=0):
+               ramp_color=None, draw_color=None, seed=0, tapped=0, fetches=0, pairs=0):
     """Give curve.build_deck's 99 cards colors.
 
     colors      the commander's colors, e.g. "GU"
@@ -93,6 +121,9 @@ def color_deck(deck, colors="GU", duals=6, split=None, gold=0.1, double=0.25,
                 after another
     fetches     lands that are fetchlands (they find a basic of the color
                 you're shortest on). They come out of the basics.
+    pairs       two-color duals, spread evenly over your color pairs (added
+                for the web page, off by default). The basics top up the
+                colors that have fewest.
     """
     n = len(colors)
     split = list(split or [1] * n)
@@ -112,17 +143,25 @@ def color_deck(deck, colors="GU", duals=6, split=None, gold=0.1, double=0.25,
         return out
 
     lands = [c for c in deck if c[0] == LAND]
-    if duals + fetches > len(lands):
+    if duals + pairs + fetches > len(lands):
         raise ValueError("more duals and fetchlands than lands")
     if tapped > len(lands) - fetches:
         raise ValueError("more tapped lands than duals and basics")
     out = [(LAND, 0, colors)] * duals
-    basics = deal_out(len(lands) - duals - fetches)
+    if pairs:
+        order = pair_order(colors)
+        two = [order[i % len(order)] for i in range(pairs)]
+        out += [(LAND, 0, p) for p in two]
+        have = {col: sum(col in p for p in two) for col in colors}
+        basics = even_split(len(lands) - len(out) - fetches, colors, have)
+    else:
+        basics = deal_out(len(lands) - duals - fetches)
     out += [(LAND, 0, col) for col in basics]
     if tapped:
         # Duals first, then basics taking turns between the colors.
-        order = list(range(duals))
-        by_col = {col: [duals + i for i, b in enumerate(basics) if b == col] for col in colors}
+        order = list(range(duals + pairs))
+        by_col = {col: [duals + pairs + i for i, b in enumerate(basics) if b == col]
+                  for col in colors}
         while any(by_col.values()):
             for col in colors:
                 if by_col[col]:
@@ -167,12 +206,16 @@ def make_deck(lands=36, ramp=8, draw=10, avg=None, **color_kw):
 
 # ---------------------------------------------------------------- paying
 
-def pay_plan(pool, need, generic):
+def pay_plan(pool, need, generic, later=""):
     """Which sources in pool (a list of color strings) pay for `need` colored
     pips plus `generic`? Returns the indices to tap, or None if you can't.
     Pips are matched exactly (bipartite matching). Generic mana comes from
     colorless sources first, then one-color sources of your most plentiful
-    color, duals last."""
+    color, duals last. later (added for the web page): pips of spells you
+    still want to cast this turn. Sources get set aside for those, and the
+    answer leaves them untapped."""
+    ours = len(need)
+    need += later
     if len(need) + generic > len(pool):
         return None
     match = {}                                # pool index -> pip index
@@ -204,13 +247,52 @@ def pay_plan(pool, need, generic):
             for col in pool[j]:
                 count[col] = count.get(col, 0) + 1
         rest.sort(key=lambda j: (len(pool[j]), -sum(count[c] for c in pool[j])))
-    return list(match) + rest[:generic]
+    return [j for j, i in match.items() if i < ours] + rest[:generic]
+
+
+def best_first(fits, pool):
+    """curve.best_first with colors: the most expensive card that is part of
+    a combination using as much of your mana as possible, where your sources
+    can pay for the whole combination, pips and all. fits: cards you can pay
+    for one at a time, most expensive first. Returns the card and the pips of
+    the rest of the combination (so you can leave the right lands untapped)."""
+    # Bit n of sums[i] is set if some of the cards from i on cost n together.
+    sums = [1]
+    for c in reversed(fits):
+        sums.append(sums[-1] | sums[-1] << c[1])
+    sums.reverse()
+
+    def find(i, left, need, generic):
+        """A payable combination that costs exactly `left` more, as a list of
+        cards, or None."""
+        for j in range(i, len(fits)):
+            c = fits[j]
+            if j > i and c == fits[j - 1]:
+                continue                      # same card, same answer
+            if c[1] > left or not sums[j + 1] >> (left - c[1]) & 1:
+                continue
+            n, g = need + c[2], generic + c[1] - len(c[2])
+            if c[1] == left:
+                if pay_plan(pool, n, g) is not None:
+                    return [c]
+            else:
+                more = find(j + 1, left - c[1], n, g)
+                if more is not None:
+                    return [c] + more
+        return None
+
+    for total in range(len(pool), 0, -1):
+        if sums[0] >> total & 1:
+            combo = find(0, total, "", 0)
+            if combo is not None:
+                return combo[0], "".join(c[2] for c in combo[1:])
+    return fits[0], ""
 
 
 # ---------------------------------------------------------------- one game
 
 def play(hand, lib, commander=4, cmdr_colors="GU", deck_colors="GU", turns=TURNS,
-         search_rng=None, tap_policy="smart"):
+         search_rng=None, tap_policy="smart", fit="biggest"):
     """One goldfish game with colors. Same flow as curve.play. Returns the
     same per-turn lists as curve.play plus:
       all_colors   per turn: your mana could make every one of your colors
@@ -219,7 +301,11 @@ def play(hand, lib, commander=4, cmdr_colors="GU", deck_colors="GU", turns=TURNS
       colors_turn  the first turn your mana could make every color
       pool         per turn: your untapped mana sources after your land drop
                    (added for episode 11, to ask "could you cast a 1G spell
-                   on turn 2?"; it doesn't change the games)"""
+                   on turn 2?"; it doesn't change the games)
+    fit (added for the web page): which spell to cast next, as in curve.play.
+    "biggest" is the most expensive one you can pay for, "best" goes for the
+    combination of spells that uses the most mana this turn (episode 12's
+    rule), counting only combinations your colors can pay for."""
     hand = list(hand)
     lib = list(lib)
     perm = []           # mana sources out (strings of colors)
@@ -318,14 +404,14 @@ def play(hand, lib, commander=4, cmdr_colors="GU", deck_colors="GU", turns=TURNS
     def can_pay(card):
         return pay_plan(pool, card[2], card[1] - len(card[2])) is not None
 
-    def spend(cost, need):
-        plan = pay_plan(pool, need, cost - len(need))
+    def spend(cost, need, later=""):
+        plan = pay_plan(pool, need, cost - len(need), later)
         for j in sorted(plan, reverse=True):
             pool.pop(j)
 
-    def pay(card):
+    def pay(card, later=""):
         hand.remove(card)
-        spend(card[1], card[2])
+        spend(card[1], card[2], later)
 
     def first(kind):
         for c in hand:
@@ -394,8 +480,11 @@ def play(hand, lib, commander=4, cmdr_colors="GU", deck_colors="GU", turns=TURNS
         fits = castable_spells()
         if not fits:
             return False
-        c = max(fits, key=lambda c: (c[1], c[0] == VALUE))
-        pay(c)
+        c, later = max(fits, key=lambda c: (c[1], c[0] == VALUE)), ""
+        if fit == "best" and len(fits) > 1 and c[1] < len(pool):
+            fits.sort(key=lambda c: (c[1], c[0] == VALUE), reverse=True)
+            c, later = best_first(fits, pool)
+        pay(c, later)
         st["spent"] += c[1]
         st["cast"] += 1
         if c[0] == VALUE:
