@@ -190,6 +190,16 @@ python3 cmdrvalue.py deck --draws 1
 python3 cmdrvalue.py deck --makes 2 --commander 5
 ```
 
+## Bonus: are bounce lands worth two lands?
+
+The [`bonus-06-bounce-lands/`](bonus-06-bounce-lands/) folder puts lands like Simic Growth Chamber in the sim. Tell it
+how many you run and it plays your deck next to one basic, and two basics, for each of them:
+
+```
+cd bonus-06-bounce-lands
+python3 bouncelands.py deck --lands 36 --bounces 4 --compare
+```
+
 ## Rebuild the video's charts
 
 ```

@@ -53,7 +53,10 @@ import random
 LAND, SPELL = "land", "spell"
 TAPLAND = "tapland"   # a land that enters tapped (added for the tapped lands episode)
 FETCH = "fetch"       # a fetchland that finds a basic, untapped (added for bonus video 4)
-LANDS = (LAND, TAPLAND, FETCH)
+# A bounce land (added for bonus video 6): enters tapped, returns a land you
+# control to your hand, and taps for two mana (Simic Growth Chamber).
+BOUNCE = "bounce"
+LANDS = (LAND, TAPLAND, FETCH, BOUNCE)
 # Modal double-faced cards, a spell on the front and a land on the back
 # (added for bonus video 3). Card is (kind, mana value of the spell side).
 MDFC = "mdfc"         # land side can come in untapped (Shatterskull Smashing: pay 3 life)
@@ -117,17 +120,18 @@ def draw_mix(n):
 
 
 def build_deck(lands=36, ramp=None, draw=None, curve=None, tapped=0, fetches=0,
-               mdfcs=0, mdfc_mv=3, mdfc_tapped=True):
+               mdfcs=0, mdfc_mv=3, mdfc_tapped=True, bounces=0):
     """99 cards: lands, ramp, draw, and other spells filling the rest on a
     typical curve. tapped: how many of the lands enter the battlefield tapped.
     fetches: how many of the lands are fetchlands (the rest are basics).
     mdfcs (bonus video 3): spell/land cards on top of the lands, with a spell
     side of mana value mdfc_mv. They take spell slots: the other spells fill
-    what's left. mdfc_tapped: the land side always enters tapped."""
-    if tapped + fetches > lands:
-        raise ValueError("more tapped lands and fetchlands than lands")
-    deck = ([(LAND, 0)] * (lands - tapped - fetches) + [(TAPLAND, 0)] * tapped
-            + [(FETCH, 0)] * fetches)
+    what's left. mdfc_tapped: the land side always enters tapped.
+    bounces (bonus video 6): how many of the lands are bounce lands."""
+    if tapped + fetches + bounces > lands:
+        raise ValueError("more tapped lands, fetchlands and bounce lands than lands")
+    deck = ([(LAND, 0)] * (lands - tapped - fetches - bounces) + [(TAPLAND, 0)] * tapped
+            + [(FETCH, 0)] * fetches + [(BOUNCE, 0)] * bounces)
     for k, n in list((ramp or {}).items()) + list((draw or {}).items()):
         deck += [(k, COST[k])] * n
     deck += [(MDFC_T if mdfc_tapped else MDFC, mdfc_mv)] * mdfcs
@@ -214,8 +218,11 @@ CHEAP_HELP = RAMP + (CANTRIP, DRAW2, VALUE)
 def keep_rule(hand, mulls, to_bottom):
     """First seven: 3-5 lands, or 2 lands plus ramp or a cheap draw card.
     Second seven (after the free mulligan): 2-5 lands. Six: 2-6. Smaller:
-    anything with a land. Tapped lands count as lands."""
+    anything with a land. Tapped lands count as lands. So do bounce lands, but
+    only next to another land (on its own a bounce land returns itself)."""
     lands = count(hand, *LANDS)
+    if lands == count(hand, BOUNCE):
+        lands = 0
     if mulls == 0:
         return 3 <= lands <= 5 or (lands == 2 and count(hand, *CHEAP_HELP) > 0)
     if to_bottom == 0:
@@ -226,8 +233,11 @@ def keep_rule(hand, mulls, to_bottom):
 
 
 def spare_land(hand):
-    """The land you'd rather lose: tapped first, then a basic, then a fetch."""
-    for k in (TAPLAND, LAND, FETCH):
+    """The land you'd rather lose: tapped first, then a basic, then a fetch. A
+    bounce land goes last, unless you're down to one other land."""
+    if (BOUNCE, 0) in hand and count(hand, LAND, TAPLAND, FETCH) <= 1:
+        return (BOUNCE, 0)
+    for k in (TAPLAND, LAND, FETCH, BOUNCE):
         if (k, 0) in hand:
             return (k, 0)
     return None
@@ -289,7 +299,8 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
          cmdr_pips=2, tap_policy="smart", ramp_thins=True, search_rng=None,
          mdfc_land_until=99, mdfc_smart=True, chrome_until=4, diamond_spare=1,
          ritual_policy="commander", cmdr_removed=False, fit="biggest",
-         cmdr_mana=0, cmdr_draw=0, cmdr_cast_draw=0, removed_after=0):
+         cmdr_mana=0, cmdr_draw=0, cmdr_cast_draw=0, removed_after=0,
+         bounce_policy="smart", land_killed=0):
     """One goldfish game. colors=True (added for the Sol Ring episode) adds a
     simple color rule: Sol Ring makes colorless mana, everything else makes
     colored mana. Your commander needs cmdr_pips colored mana, every other
@@ -362,13 +373,28 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
     removed_after: with cmdr_removed, how many turns after the first cast the
     removal comes. 0 is right away, before a cmdr_mana or cmdr_draw commander
     has done anything.
-    out["cmdr_paid"] is the part of "spent" that went into your commander."""
+    out["cmdr_paid"] is the part of "spent" that went into your commander.
+
+    Bounce lands (added for bonus video 6) only matter if the deck has some
+    (build_deck(..., bounces=N)). You can play one once you have a basic or a
+    tapped land out. You tap your lands first, so the turn you play it costs
+    the same as a tapped land. The returned land (a basic if you have one) goes
+    back to your hand. "lands" in the output is the mana your lands make, so a
+    bounce land adds one, like any other land drop. bounce_policy picks when to
+    play it if you hold another land too:
+      smart    play out the turn each way and play the bounce land unless
+               another land lets you spend more mana this turn
+      asap     always the bounce land first
+      last     only when you have no other land to play
+    land_killed: an opponent destroys your best land at the end of this turn
+    (a bounce land if you have one out, or else a basic). 0 is never."""
     hand = list(hand)
     lib = list(lib)
     st = dict(pos=0, lands=0, rocks=0, dorks_ready=0, dorks_new=0, engines=0,
               engines_new=0, cmdr=None, spent=0, other=0, wasted=0, drawn=0,
               discards=0, missed=0, played=False, avail=0, t=0, cast=0,
-              sol=0, cavail=0, tapped=0, amber=0, first=None, back=None, cmdr_paid=0)
+              sol=0, cavail=0, tapped=0, amber=0, first=None, back=None, cmdr_paid=0,
+              basics_out=0, taps_out=0, bounces_out=0, bounced=0)
     out = {k: [] for k in ("lands", "mana", "spent", "wasted", "drawn", "gas",
                            "discards", "missed", "empty", "cast", "idle", "dead",
                            "land_draws", "cmdr_paid")}
@@ -407,6 +433,9 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
                 return True
         return False
 
+    def can_bounce():
+        return (BOUNCE, 0) in hand and st["basics_out"] + st["taps_out"] > 0
+
     def land_drop(kind=None):
         if st["played"]:
             return
@@ -414,6 +443,20 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         if kind is None:
             # Mid-turn (after drawing): the untapped land if you have one.
             kind = LAND if (LAND, 0) in hand or (FETCH, 0) in hand else TAPLAND
+            if kind == TAPLAND and can_bounce() and (
+                    (TAPLAND, 0) not in hand or bounce_policy != "last"):
+                kind = BOUNCE
+        if kind == BOUNCE:
+            hand.remove((BOUNCE, 0))
+            back = "basics_out" if st["basics_out"] else "taps_out"
+            st[back] -= 1
+            hand.append((LAND if back == "basics_out" else TAPLAND, 0))
+            st["bounces_out"] += 1
+            st["bounced"] += 1
+            st["played"] = True
+            st["lands"] += 1                  # one land leaves, two mana arrive
+            st["tapped"] += 1
+            return
         if kind == LAND and (FETCH, 0) in hand:
             kind = FETCH                      # untapped too, and thins
         if (kind, 0) not in hand:
@@ -424,6 +467,7 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         if kind == FETCH and not fetch_land():
             return                            # no basic left to find
         st["lands"] += 1
+        st["taps_out" if kind == TAPLAND else "basics_out"] += 1
         if kind in (LAND, FETCH):
             st["avail"] += 1
             st["cavail"] += 1
@@ -611,6 +655,7 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
                 else:
                     if fetch_land(ramp_thins):
                         st["lands"] += 1          # enters tapped
+                        st["basics_out"] += 1
                     if k == CULT and fetch_land(ramp_thins):
                         hand.append((LAND, 0))
                         land_drop()
@@ -719,7 +764,29 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
             mdfc_smart and st["lands"] < mdfc_land_until
             and any(c[0] == MDFC_T for c in hand))
         both = ((LAND, 0) in hand or (FETCH, 0) in hand) and tap_option
-        if not both or tap_policy == "untapped_first":
+        bounce = can_bounce()
+        others = [k for k, ok in ((TAPLAND, tap_option),
+                                  (LAND, (LAND, 0) in hand or (FETCH, 0) in hand)) if ok]
+        if bounce and others and bounce_policy == "asap":
+            run_turn(BOUNCE)
+        elif bounce and others and bounce_policy == "smart":
+            # The same exact look ahead, with up to three kinds of land. A tie
+            # goes to the bounce land, then the tapped land.
+            snap = (list(hand), list(lib), dict(st))
+            best = None
+            for k in [BOUNCE] + others + [None]:
+                if k is None:
+                    k = best[1]
+                    if k == last:
+                        break
+                hand[:], lib[:] = snap[0], snap[1]
+                st.clear()
+                st.update(snap[2])
+                got = run_turn(k)
+                last = k
+                if best is None or got > best[0]:
+                    best = (got, k)
+        elif not both or tap_policy == "untapped_first":
             run_turn(None)
         elif tap_policy == "tapped_first":
             run_turn(TAPLAND)
@@ -742,6 +809,13 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         if (cmdr_removed and st["first"] is not None and st["back"] is None
                 and t == st["first"] + removed_after):
             st["cmdr"] = None
+        if t == land_killed and st["lands"]:
+            if st["bounces_out"]:
+                st["bounces_out"] -= 1
+                st["lands"] -= 2
+            else:
+                st["basics_out" if st["basics_out"] else "taps_out"] -= 1
+                st["lands"] -= 1
         if not st["played"]:
             st["missed"] += 1
         mana_now = st["mana_now"]
@@ -771,6 +845,7 @@ def play(hand, lib, commander=4, turns=TURNS, engine_early=True, colors=False,
         out["land_draws"].append(st["land_draws"])
         out["cmdr_paid"].append(st["cmdr_paid"])
     out["thinned"] = st["thinned"]
+    out["bounced"] = st["bounced"]
     out["mdfc_land"] = st["mdfc_land"]
     out["mdfc_spell"] = st["mdfc_spell"]
     out["mox_played"] = st["mox_played"]
